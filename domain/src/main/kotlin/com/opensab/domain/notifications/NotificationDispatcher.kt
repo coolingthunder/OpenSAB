@@ -127,6 +127,11 @@ class NotificationDispatcher<I : Any, A : Any>(
         return route
     }
 
+    fun onListenerConnected(active: Sequence<ListenedNotification<I, A>>) {
+        active.filter { it.route == NotificationRoute.CALL }
+            .forEach { onPosted(it) { null } }
+    }
+
     fun onListenerDisconnected() {
         unreadableKeys.clear()
         navigationBus.post(null)

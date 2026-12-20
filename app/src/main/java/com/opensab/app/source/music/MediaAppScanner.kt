@@ -41,7 +41,6 @@ class AndroidMediaAppScanner(
         val seenPackages = mutableSetOf<String>()
         val result = mutableListOf<MediaAppInfo>()
 
-        // 1. Query MediaBrowserService implementations
         val browserIntent = Intent("android.media.browse.MediaBrowserService")
         val browserServices: List<ResolveInfo> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             pm.queryIntentServices(browserIntent, PackageManager.ResolveInfoFlags.of(0))
@@ -53,7 +52,7 @@ class AndroidMediaAppScanner(
         for (info in browserServices) {
             val serviceInfo = info.serviceInfo ?: continue
             val pkg = serviceInfo.packageName
-            if (pkg == context.packageName || MediaPackageFilter.isBlacklisted(pkg)) continue // Skip OpenSAB & non-music apps
+            if (pkg == context.packageName || MediaPackageFilter.isBlacklisted(pkg)) continue
             if (seenPackages.add(pkg)) {
                 val appName = info.loadLabel(pm).toString().ifBlank { pkg }
                 result.add(
@@ -66,7 +65,6 @@ class AndroidMediaAppScanner(
             }
         }
 
-        // 2. Query Music Category apps
         val musicAppIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MUSIC)
         val musicApps: List<ResolveInfo> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             pm.queryIntentActivities(musicAppIntent, PackageManager.ResolveInfoFlags.of(0))
@@ -78,7 +76,7 @@ class AndroidMediaAppScanner(
         for (info in musicApps) {
             val activityInfo = info.activityInfo ?: continue
             val pkg = activityInfo.packageName
-            if (pkg == context.packageName || MediaPackageFilter.isBlacklisted(pkg)) continue // Skip OpenSAB & non-music apps
+            if (pkg == context.packageName || MediaPackageFilter.isBlacklisted(pkg)) continue
             if (seenPackages.add(pkg)) {
                 val appName = info.loadLabel(pm).toString().ifBlank { pkg }
                 result.add(
@@ -91,7 +89,6 @@ class AndroidMediaAppScanner(
             }
         }
 
-        // 3. Known modded / popular music packages direct check
         for (pkg in MediaPackageFilter.CURATED_MUSIC_PACKAGES) {
             if (seenPackages.contains(pkg)) continue
             try {

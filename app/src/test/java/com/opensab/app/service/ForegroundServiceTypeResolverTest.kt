@@ -17,14 +17,15 @@ class ForegroundServiceTypeResolverTest {
         assertEquals(0, type)
     }
 
+    /** From Android 10 a foreground service reaches location in the background only with the `location` type. */
     @Test
-    fun androidQReturnsConnectedDeviceOnly() {
+    fun androidQAddsLocationWhenGranted() {
         val type = ForegroundServiceTypeResolver.resolve(
             hasLocationPermission = true,
             hasMicPermission = true,
             sdkInt = Build.VERSION_CODES.Q
         )
-        assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE, type)
+        assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION, type)
     }
 
     /** From Android 11 a service without the microphone type records silence in the background. */
@@ -36,7 +37,8 @@ class ForegroundServiceTypeResolverTest {
             sdkInt = Build.VERSION_CODES.TIRAMISU
         )
         assertEquals(
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION,
             type
         )
     }
@@ -48,7 +50,7 @@ class ForegroundServiceTypeResolverTest {
             hasMicPermission = false,
             sdkInt = Build.VERSION_CODES.R
         )
-        assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE, type)
+        assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION, type)
     }
 
     @Test

@@ -1,12 +1,16 @@
 package com.opensab.domain.settings
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SessionLogLimitTest {
 
     @Test
     fun theDefaultIsFiftyMegabytes() = assertEquals(50, AppSettings().sessionLogLimitMb)
+
+    @Test
+    fun sessionJournalIsEnabledByDefault() = assertTrue(AppSettings().sessionJournalEnabled)
 
     @Test
     fun anUnknownValueReadsAsTheDefault() = assertEquals(50L shl 20, SessionLogLimit.bytes(37))

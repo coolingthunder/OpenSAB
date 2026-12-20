@@ -49,6 +49,26 @@ class ProjectionMirrorTest {
     // -------------------------------------------------------------------------------------------
 
     @Test
+    fun overdueGrantLogsOnlyStateType() {
+        val mirror = ProjectionMirror()
+        val lines = mutableListOf<String>()
+        val sink = object : com.opensab.logging.LogSink {
+            override fun log(priority: Int, t: Throwable?, message: String?, args: Array<out Any?>) {
+                lines += message.orEmpty().format(*args)
+            }
+        }
+        com.opensab.logging.Log.install(sink)
+        try {
+            mirror.publishPage(page().copy(title = "PRIVATE_SENTINEL"), emptyList())
+            mirror.publishGrantOverdue()
+            assertTrue(lines.any { "Projecting" in it })
+            assertTrue(lines.none { "PRIVATE_SENTINEL" in it })
+        } finally {
+            com.opensab.logging.Log.uninstall(sink)
+        }
+    }
+
+    @Test
     fun `starts idle`() {
         assertEquals(MirrorState.Idle, ProjectionMirror().state.value)
     }
@@ -227,7 +247,8 @@ class ProjectionMirrorTest {
             MirrorState.Projecting(
                 page = page(),
                 trail = listOf("RootMenu", "MusicPage"),
-                delivery = MirrorDelivery.InFlight
+                delivery = MirrorDelivery.InFlight,
+                renderToken = 1L
             ),
             mirror.state.value
         )
@@ -238,7 +259,7 @@ class ProjectionMirrorTest {
         val mirror = ProjectionMirror()
         mirror.publishPage(page(), trail = listOf("RootMenu"))
         mirror.publishIndicators(setOf(ActiveIndicator.MUSIC))
-        mirror.publishDelivery(MirrorDelivery.Confirmed)
+        mirror.publishDelivery(1L, MirrorDelivery.Confirmed)
 
         mirror.publishPage(page("VolumePage"), trail = listOf("RootMenu", "VolumePage"))
 
@@ -298,7 +319,7 @@ class ProjectionMirrorTest {
         for (mirror in listOf(ProjectionMirror(), ProjectionMirror().also { it.publishClusterOwnsScreen() })) {
             val before = mirror.state.value
 
-            mirror.publishDelivery(MirrorDelivery.Confirmed)
+            mirror.publishDelivery(1L, MirrorDelivery.Confirmed)
             mirror.publishPopUp(popUp())
             mirror.publishIndicators(setOf(ActiveIndicator.PHONE))
 
@@ -316,7 +337,7 @@ class ProjectionMirrorTest {
         val mirror = ProjectionMirror()
         mirror.publishPage(page(), trail = listOf("RootMenu"))
 
-        mirror.publishDelivery(MirrorDelivery.Rejected(status = 2, errorPosition = 7))
+        mirror.publishDelivery(1L, MirrorDelivery.Rejected(status = 2, errorPosition = 7))
 
         assertEquals(
             MirrorDelivery.Rejected(status = 2, errorPosition = 7),

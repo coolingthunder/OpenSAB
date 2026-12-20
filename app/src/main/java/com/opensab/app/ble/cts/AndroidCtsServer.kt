@@ -144,13 +144,11 @@ class AndroidCtsServer(
 
         gattServer = server
 
-        // Build CTS Service (0x1805)
         val service = BluetoothGattService(
             SabGattUuids.SERVICE_CTS,
             BluetoothGattService.SERVICE_TYPE_PRIMARY
         )
 
-        // Current Time Characteristic (0x2A2B - Read + Notify)
         val currentTimeChar = BluetoothGattCharacteristic(
             SabGattUuids.CHAR_CTS_CURRENT_TIME,
             BluetoothGattCharacteristic.PROPERTY_READ or BluetoothGattCharacteristic.PROPERTY_NOTIFY,

@@ -300,7 +300,7 @@ class MessageMenuPageProviderTest {
     }
 
     @Test
-    fun `should not redraw on a second mount that finds the same gates`() = runTest {
+    fun `remount keeps gates closed until the fresh read`() = runTest {
         val access = MockMessageMenuAccess(MessageMenuGates(voice = true, favorites = emptyList()))
         val page = menuPage(access)
         val collected = mutableListOf<Unit>()
@@ -308,11 +308,13 @@ class MessageMenuPageProviderTest {
         val first = backgroundScope.launch { page.work() }
         runCurrent()
         first.cancel()
+        runCurrent()
+        assertEquals(NavigationAction.None, page.onInput(FunctionId.SELECT))
 
         backgroundScope.launch { page.work() }
         runCurrent()
 
-        assertEquals("one redraw for the first read, none for the second", 1, collected.size)
+        assertEquals("each mount reopens the gates after reading", 2, collected.size)
         job.cancel()
     }
 

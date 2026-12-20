@@ -1,7 +1,10 @@
 package com.opensab.cluster
 
+import com.opensab.domain.ride.RideRecorder
+import com.opensab.domain.ride.RideSessionInfo
 import com.opensab.cluster.indicators.IndicatorTranslator
 import com.opensab.domain.music.MusicManager
+import com.opensab.domain.music.shouldAutoPause
 import com.opensab.logging.Log
 import com.opensab.sab.session.SabSession
 import com.opensab.sab.session.SessionOrigin
@@ -10,6 +13,7 @@ import com.opensab.sab.session.coroutines.runCatchingCancellable
 import com.opensab.sab.session.input.InputDispatcher
 import com.opensab.sab.session.vehicle.VehicleRepository
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 
 /** The projection engine, the one participant whose start needs more than the session's scope. */
@@ -114,4 +118,61 @@ class AutoResumeMusicParticipant(
     }
 
     override fun onSessionClosing(session: SabSession) = Unit
+}
+
+/**
+ * "Auto-Pause on Disconnect". Registered right after [AutoResumeMusicParticipant] (which itself
+ * sits after the music participant), so on reverse-order closing [onSessionClosing] runs while the
+ * media controller is still attached and `pause()` reaches the active player.
+ *
+ * Owner of the launched collector: the session ([SabSession.scope]). Collecting the live flow
+ * lets a mid-ride toggle take effect when that same session closes without suspending during close.
+ */
+class AutoPauseMusicParticipant(
+    private val musicManager: MusicManager,
+    private val enabled: Flow<Boolean>,
+) : SessionParticipant {
+    override val name: String = "auto-pause"
+
+    @Volatile
+    private var armed: Boolean = false
+
+    override fun onSessionStarted(session: SabSession) {
+        armed = false
+        session.scope.launch {
+            enabled.collect { armed = it }
+        }
+    }
+
+    override fun onSessionClosing(session: SabSession) {
+        if (shouldAutoPause(armed, musicManager.currentState.value.status)) {
+            Log.i("Auto-pausing playback on disconnect")
+            musicManager.pause()
+        }
+        armed = false
+    }
+}
+
+/**
+ * The ride log: every session records the ride while it lives. Started last, so it closes first
+ * and the sources are still alive for its last event; the recorder hands its close to the ride
+ * store without suspending, as a closing participant must.
+ */
+class RideParticipant(
+    private val recorder: RideRecorder,
+    private val retention: suspend () -> Unit,
+) : SessionParticipant {
+    override val name: String = "ride"
+
+    override fun onSessionStarted(session: SabSession) {
+        recorder.start(
+            session.scope,
+            RideSessionInfo(session.id, session.macAddress, session.connected?.vehicle?.displayName),
+        )
+        session.scope.launch { retention() }
+    }
+
+    override fun onSessionClosing(session: SabSession) {
+        recorder.stop(reason = null)
+    }
 }

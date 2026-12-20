@@ -1,5 +1,8 @@
 package com.opensab.cluster
 
+import com.opensab.domain.speech.SpeechSynthesizer
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.flowOf
 import com.opensab.domain.settings.VoiceVerbosity
 import com.opensab.domain.audio.AudioFocusKind
 import com.opensab.domain.audio.RecordingAudioFocus
@@ -46,7 +49,7 @@ class PageVoiceAudioFocusTest {
         val focus = RecordingAudioFocus()
         val synthesizer = MockSpeechSynthesizer()
 
-        PageVoice(naming, synthesizer, focus, sessionScope = backgroundScope, verbosity = { VoiceVerbosity.STANDARD }, inCall = { false }).say(listOf(header, body))
+        PageVoice(naming, synthesizer, focus, sessionScope = backgroundScope, verbosity = { VoiceVerbosity.STANDARD }, inCall = flowOf(false)).say(listOf(header, body))
         advanceTimeBy(500.milliseconds)
         runCurrent()
 
@@ -63,7 +66,7 @@ class PageVoiceAudioFocusTest {
     fun asksForTheFocusOnceForTheWholeScript() = runTest {
         val focus = RecordingAudioFocus()
 
-        PageVoice(naming, MockSpeechSynthesizer(), focus, sessionScope = backgroundScope, verbosity = { VoiceVerbosity.STANDARD }, inCall = { false }).say(listOf(header, body, header))
+        PageVoice(naming, MockSpeechSynthesizer(), focus, sessionScope = backgroundScope, verbosity = { VoiceVerbosity.STANDARD }, inCall = flowOf(false)).say(listOf(header, body, header))
 
         assertEquals(1, focus.requests.size)
     }
@@ -73,7 +76,7 @@ class PageVoiceAudioFocusTest {
     fun givesTheFocusBackWhenTheVoiceIsCutMidScript() = runTest {
         val focus = RecordingAudioFocus()
         val synthesizer = MockSpeechSynthesizer().apply { speaksUntilStopped = true }
-        val voice = PageVoice(naming, synthesizer, focus, sessionScope = backgroundScope, verbosity = { VoiceVerbosity.STANDARD }, inCall = { false })
+        val voice = PageVoice(naming, synthesizer, focus, sessionScope = backgroundScope, verbosity = { VoiceVerbosity.STANDARD }, inCall = flowOf(false))
 
         val job = launch { voice.say(listOf(header, body)) }
         runCurrent()
@@ -96,7 +99,7 @@ class PageVoiceAudioFocusTest {
         val focus = RecordingAudioFocus(granted = false)
         val synthesizer = MockSpeechSynthesizer()
 
-        PageVoice(naming, synthesizer, focus, sessionScope = backgroundScope, verbosity = { VoiceVerbosity.STANDARD }, inCall = { false }).say(listOf(header, body))
+        PageVoice(naming, synthesizer, focus, sessionScope = backgroundScope, verbosity = { VoiceVerbosity.STANDARD }, inCall = flowOf(false)).say(listOf(header, body))
 
         assertEquals(
             listOf("said:WEATHER_FORECAST_MESSAGE", "said:MESSAGE_READ"),
@@ -109,8 +112,43 @@ class PageVoiceAudioFocusTest {
     fun anEmptyScriptTakesNoFocus() = runTest {
         val focus = RecordingAudioFocus()
 
-        PageVoice(naming, MockSpeechSynthesizer(), focus, sessionScope = backgroundScope, verbosity = { VoiceVerbosity.STANDARD }, inCall = { false }).say(emptyList())
+        PageVoice(naming, MockSpeechSynthesizer(), focus, sessionScope = backgroundScope, verbosity = { VoiceVerbosity.STANDARD }, inCall = flowOf(false)).say(emptyList())
 
         assertTrue("the voice ducked the music with nothing to say", focus.requests.isEmpty())
+    }
+
+
+    @Test
+    fun activeCallCutsLongSpeechImmediately() = runTest {
+        val focus = RecordingAudioFocus()
+        val synth = MockSpeechSynthesizer().apply { speaksUntilStopped = true }
+        val active = kotlinx.coroutines.flow.MutableStateFlow(false)
+        val voice = PageVoice(naming, synth, focus, { VoiceVerbosity.STANDARD }, active, sessionScope = backgroundScope)
+        val speech = backgroundScope.launch { voice.say(listOf(body)) }
+        runCurrent()
+        assertTrue(focus.held.isNotEmpty())
+        active.value = true
+        runCurrent()
+        assertTrue(speech.isCompleted)
+        assertTrue(focus.held.isEmpty())
+    }
+
+    @Test
+    fun olderSpeechCannotReleaseNewerLease() = runTest {
+        val focus = RecordingAudioFocus()
+        val synth = object : SpeechSynthesizer by MockSpeechSynthesizer() {
+            override suspend fun speak(text: String, locale: java.util.Locale?) = awaitCancellation()
+        }
+        val voice = PageVoice(naming, synth, focus, { VoiceVerbosity.STANDARD }, flowOf(false), sessionScope = backgroundScope)
+        val first = backgroundScope.launch { voice.say(listOf(header)) }
+        runCurrent()
+        val second = backgroundScope.launch { voice.say(listOf(body)) }
+        runCurrent()
+        first.cancelAndJoin()
+        advanceTimeBy(501)
+        runCurrent()
+        assertTrue(second.isActive)
+        assertTrue(focus.held.isNotEmpty())
+        second.cancelAndJoin()
     }
 }

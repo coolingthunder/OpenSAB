@@ -64,7 +64,7 @@ internal fun PairedVehiclesSection(
                 text = stringResource(R.string.settings_no_paired_vehicles),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(16.dp)
+                modifier = Modifier.padding(vertical = 8.dp)
             )
         } else {
             knownVehicles.forEach { vehicle ->
@@ -102,7 +102,10 @@ internal fun ForgetVehicleDialog(
                     onIntent(SettingsUiIntent.ForgetVehicle(vehicle.macAddress))
                     onDismiss()
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError,
+                )
             ) {
                 Text(stringResource(R.string.dialog_action_forget))
             }

@@ -56,6 +56,17 @@ class CallManagerAudioFocusTest {
         )
 
     @Test
+    fun screeningRepostReleasesFocusAndClearsTheCall() = testScope.runTest {
+        val calls = manager()
+        calls.start(backgroundScope)
+        bus.post(ringing(callType = 2))
+        bus.post(ringing(callType = 3))
+        runCurrent()
+        assertEquals(null, calls.activeCall.value)
+        assertEquals(listOf(AudioFocusKind.TRANSIENT), focus.abandoned)
+    }
+
+    @Test
     fun aLiveCallPausesTheMusic() = testScope.runTest {
         val callManager = manager()
         callManager.start(backgroundScope)
@@ -144,9 +155,9 @@ class CallManagerAudioFocusTest {
     }
 
     private object NoCallCommands : CallCommands {
-        override fun answer() = Unit
-        override fun reject() = Unit
-        override fun disconnect() = Unit
+        override fun answer() = false
+        override fun reject() = false
+        override fun disconnect() = false
     }
 
     private companion object {

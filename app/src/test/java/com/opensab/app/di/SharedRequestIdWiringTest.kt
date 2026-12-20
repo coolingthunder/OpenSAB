@@ -176,7 +176,8 @@ class SharedRequestIdWiringTest {
         }
 
         override suspend fun injectMirrorPress(
-            functionId: com.opensab.sab.protocol.assignment.FunctionId
+            functionId: com.opensab.sab.protocol.assignment.FunctionId,
+            renderToken: Long?
         ): Result<Unit> = Result.success(Unit)
     }
 

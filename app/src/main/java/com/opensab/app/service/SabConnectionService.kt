@@ -47,6 +47,7 @@ class SabConnectionService : Service() {
      * never dies until `onDestroy`, so a session that lives through several `START`s would leave as
      * many collectors running.
      */
+    private val foreground = SessionForeground()
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     companion object {
@@ -89,6 +90,7 @@ class SabConnectionService : Service() {
             }
 
             controller.idle.collect { startId ->
+                if (!foreground.canStop(startId)) return@collect
                 when (val state = controller.state.value) {
                     is SabSessionState.Error ->
                         Log.w("Session encountered Error: %s, stopping SabConnectionService", state.cause.message)
@@ -147,7 +149,11 @@ class SabConnectionService : Service() {
 
         when (command) {
             is SessionCommand.Start -> {
-                enterForeground(R.string.notification_connecting_text)
+                val connected = controller.state.value as? SabSessionState.Connected
+                val duplicate = foreground.start(startId, command.macAddress, connected?.vehicle?.macAddress)
+                enterForeground(
+                    if (duplicate) R.string.notification_connected_text else R.string.notification_connecting_text
+                )
                 Log.i("Starting connection for MAC: ${command.macAddress}")
                 controller.submit(command)
             }

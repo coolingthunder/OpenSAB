@@ -1,5 +1,7 @@
 package com.opensab.domain.message
 
+import com.opensab.logging.Log
+import com.opensab.logging.LogSink
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
@@ -68,6 +70,43 @@ class DefaultMessageSourceTest {
         }
 
         override fun toString() = name
+    }
+
+    @Test
+    fun rejectsDraftForPreviousThread() = testScope.runTest {
+        val harness = Harness(backgroundScope)
+        val other = RecordingReply("other")
+        post(harness.bus, notification(key = "A"), RecordingReply("original"))
+        runCurrent()
+        post(harness.bus, notification(key = "B"), other)
+        runCurrent()
+        assertFalse(harness.source.reply("A", "draft"))
+        assertTrue(other.sent.isEmpty())
+    }
+
+    @Test
+    fun logsOnlyTechnicalMetadataForPostsRepostsAndRemoval() = testScope.runTest {
+        val harness = Harness(backgroundScope)
+        val item = notification(key = "private-thread")
+        val lines = captureLogs {
+            post(harness.bus, item)
+            post(harness.bus, item)
+            harness.bus.post(MessageNotificationEvent.Removed(item.key))
+        }
+        assertTrue(lines.none { "Elena" in it || "Are you far?" in it || item.key in it })
+        assertTrue(lines.any { "com.whatsapp" in it && "bodyChars=12" in it && "canReply=false" in it })
+    }
+
+    private suspend fun captureLogs(block: suspend () -> Unit): List<String> {
+        val lines = mutableListOf<String>()
+        val sink = LogSink { _, _, message, args -> lines += message.orEmpty().format(*args) }
+        Log.install(sink)
+        try {
+            block()
+        } finally {
+            Log.uninstall(sink)
+        }
+        return lines
     }
 
     @Test
@@ -275,7 +314,7 @@ class DefaultMessageSourceTest {
 
         post(harness.bus, notification(key = "thread-1", text = "I am at the door"), second)
         runCurrent()
-        harness.source.reply("On my way")
+        harness.source.reply(harness.source.currentMessage.value?.notificationKey, "On my way")
 
         assertEquals(emptyList<String>(), first.sent)
         assertEquals(listOf("On my way"), second.sent)
@@ -292,11 +331,12 @@ class DefaultMessageSourceTest {
         val second = RecordingReply("second")
         post(harness.bus, notification(key = "thread-1"), first)
         runCurrent()
+        val originalKey = harness.source.currentMessage.value?.notificationKey
         harness.source.yieldScreen()
 
         post(harness.bus, notification(key = "thread-1"), second)
         runCurrent()
-        harness.source.reply("On my way")
+        harness.source.reply(originalKey, "On my way")
 
         assertFalse("an identical repost is still not a new message", harness.source.claimingScreen.value)
         assertEquals(emptyList<String>(), first.sent)
@@ -315,7 +355,7 @@ class DefaultMessageSourceTest {
 
         post(harness.bus, notification(key = "thread-1"), RecordingReply("older-repost"))
         runCurrent()
-        harness.source.reply("On my way")
+        harness.source.reply(harness.source.currentMessage.value?.notificationKey, "On my way")
 
         assertEquals(listOf("On my way"), shown.sent)
     }
@@ -351,7 +391,7 @@ class DefaultMessageSourceTest {
         post(harness.bus, notification(), reply)
         runCurrent()
 
-        val answered = harness.source.reply("On my way")
+        val answered = harness.source.reply(harness.source.currentMessage.value?.notificationKey, "On my way")
 
         assertTrue(answered)
         assertEquals(listOf("On my way"), reply.sent)
@@ -365,14 +405,14 @@ class DefaultMessageSourceTest {
         post(harness.bus, notification(), reply)
         runCurrent()
 
-        assertFalse(harness.source.reply("On my way"))
+        assertFalse(harness.source.reply(harness.source.currentMessage.value?.notificationKey, "On my way"))
     }
 
     @Test
     fun `answers false when there is nothing to reply through`() = testScope.runTest {
         val harness = Harness(backgroundScope)
 
-        assertFalse(harness.source.reply("On my way"))
+        assertFalse(harness.source.reply(harness.source.currentMessage.value?.notificationKey, "On my way"))
     }
 
     /**

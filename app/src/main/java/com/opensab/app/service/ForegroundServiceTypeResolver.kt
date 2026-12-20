@@ -32,7 +32,7 @@ object ForegroundServiceTypeResolver {
         if (sdkInt >= Build.VERSION_CODES.R && hasMicPermission) {
             types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
         }
-        if (sdkInt >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && hasLocationPermission) {
+        if (hasLocationPermission) {
             types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
         }
 

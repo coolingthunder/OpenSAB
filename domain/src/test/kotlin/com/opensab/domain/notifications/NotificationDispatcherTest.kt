@@ -110,6 +110,23 @@ class NotificationDispatcherTest {
         )
 
     @Test
+    fun reconnectRestoresLiveCallsWithoutReplayingOldMessages() = runTest {
+        val seen = collectAll()
+        dispatcher.onListenerDisconnected()
+        dispatcher.onListenerConnected(sequenceOf(whatsAppMessage(), dialer(2)))
+        assertEquals(2, (seen.calls.last() as CallNotificationEvent.Posted).notification.callType)
+        assertEquals(listOf(MessageNotificationEvent.ListenerDisconnected), seen.messages)
+    }
+
+    @Test
+    fun screeningWithdrawsTheOngoingCall() = runTest {
+        val seen = collectAll()
+        dispatcher.onPosted(dialer(2)) { null }
+        dispatcher.onPosted(dialer(3)) { null }
+        assertEquals(CallNotificationEvent.Removed(DIALER_KEY), seen.calls.last())
+    }
+
+    @Test
     fun aMapsNotificationIsDroppedAndItsArrowNeverDrawnWhileInterceptionIsOff() = runTest {
         val collected = collectAll()
         intercept = false

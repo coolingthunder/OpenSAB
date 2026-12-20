@@ -65,10 +65,13 @@ internal sealed interface MessageComposeState {
     data class Failed(val reason: RecognitionFailure) : MessageComposeState
 
     /** The quick replies list, with cursor on [index], returning to [from] on back. */
-    data class Choosing(val index: Int, val from: MessageComposeState) : MessageComposeState
+    data class Choosing(val index: Int, val replies: List<String>, val from: MessageComposeState) : MessageComposeState
 
     /** [text] is being transmitted through telephony via [SmsSender]. */
-    data class Sending(val text: String) : MessageComposeState
+    data class Sending(val text: String) : MessageComposeState {
+        private val started = java.util.concurrent.atomic.AtomicBoolean()
+        fun tryStart(): Boolean = started.compareAndSet(false, true)
+    }
 
     /** The message was confirmed sent by telephony layer. */
     data object Sent : MessageComposeState
@@ -116,7 +119,7 @@ internal class MessageComposePageProvider(
                 MessageComposeState.NothingUnderstood -> listOf(SpeechRequest(SpeechToken.VOICE_NOTHING_UNDERSTOOD))
                 is MessageComposeState.Failed -> listOf(SpeechRequest(spokenFailureFor(face.reason, SpeechToken.VOICE_FAILED)))
                 is MessageComposeState.Choosing -> {
-                    val reply = quickReplies.value.getOrNull(face.index).orEmpty()
+                    val reply = face.replies[face.index]
                     listOf(SpeechRequest(SpeechToken.MESSAGE_CHOOSING_REPLY, SpeechArg.Text(reply)))
                 }
                 MessageComposeState.Sent -> listOf(SpeechRequest(SpeechToken.MESSAGE_SENT))
@@ -142,7 +145,9 @@ internal class MessageComposePageProvider(
         when (face) {
             MessageComposeState.Listening -> listenOnce()
 
-            is MessageComposeState.Sending -> send(face.text)
+            is MessageComposeState.Sending -> {
+                if (face.tryStart()) send(face.text) else outcome.complete(NavigationAction.Pop)
+            }
 
             MessageComposeState.Sent -> {
                 delay(sentLinger.value)
@@ -259,10 +264,10 @@ internal class MessageComposePageProvider(
         return String(bytes, 0, length, Charsets.UTF_8).trimEnd()
     }
 
-    private fun quickListIcon(): IconId? = IconId.LIVE_REPLY.takeIf { quickReplies.value.isNotEmpty() }
+    private fun quickListIcon(): IconId? = IconId.LIVE_REPLY.takeIf { quickReplies.value.any { it.isNotBlank() } }
 
     private fun chooseFrame(requestId: Int, face: MessageComposeState.Choosing): ProjectionFrame {
-        val replies = quickReplies.value
+        val replies = face.replies
         val upIcon = if (face.index > 0) IconId.MENU_ARROW_UP else IconId.IC_NONE
         val downIcon =
             if (face.index < replies.lastIndex) IconId.MENU_ARROW_DOWN else IconId.IC_NONE
@@ -283,7 +288,7 @@ internal class MessageComposePageProvider(
             rightActionIconTintColorId = ARROW_TINT,
             contentIconId = IconId.IC_NONE,
             contentIconTintColorId = null,
-            contentTextLine1 = replies.getOrElse(face.index) { "" },
+            contentTextLine1 = replies[face.index],
             contentTextColorIdLine1 = ColorId.PURE_WHITE,
             contentTextLine2 = "",
             contentTextColorIdLine2 = null
@@ -371,7 +376,7 @@ internal class MessageComposePageProvider(
     }
 
     private fun quickListAction(): List<MirrorAction> =
-        if (quickReplies.value.isEmpty()) {
+        if (quickReplies.value.none { it.isNotBlank() }) {
             emptyList()
         } else {
             listOf(
@@ -401,8 +406,8 @@ internal class MessageComposePageProvider(
     private fun moveOrRaise(step: Int): NavigationAction {
         val face = _state.value
         if (face is MessageComposeState.Choosing) {
-            val last = quickReplies.value.lastIndex
-            val moved = (face.index + step).coerceIn(0, maxOf(last, 0))
+            val last = face.replies.lastIndex
+            val moved = (face.index + step).coerceIn(0, last)
             _cues.tryEmit(if (moved == face.index) Cue.EDGE else Cue.MOVE)
             _state.value = face.copy(index = moved)
             return NavigationAction.None
@@ -435,9 +440,7 @@ internal class MessageComposePageProvider(
             is MessageComposeState.Confirming -> _state.value = MessageComposeState.Sending(face.text)
 
             is MessageComposeState.Choosing ->
-                quickReplies.value.getOrNull(face.index)?.let {
-                    _state.value = MessageComposeState.Sending(it)
-                }
+                _state.value = MessageComposeState.Sending(face.replies[face.index])
 
             is MessageComposeState.NotSent -> _state.value = MessageComposeState.Sending(face.text)
 
@@ -451,10 +454,11 @@ internal class MessageComposePageProvider(
     }
 
     private fun openQuickList(from: MessageComposeState) {
-        if (quickReplies.value.isEmpty()) {
+        val replies = quickReplies.value.filter { it.isNotBlank() }
+        if (replies.isEmpty()) {
             return
         }
-        _state.value = MessageComposeState.Choosing(index = 0, from = from)
+        _state.value = MessageComposeState.Choosing(index = 0, replies = replies, from = from)
     }
 
     private companion object {

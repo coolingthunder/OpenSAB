@@ -41,6 +41,12 @@ class StringResourcesTest {
     fun everySessionsLabelIsTranslated() = assertParity("sessions_", floor = 18)
 
     @Test
+    fun everyRideLogLabelIsTranslated() = assertParity("rides_", floor = 20)
+
+    @Test
+    fun everyUpdateLabelIsTranslated() = assertParity("update_", floor = 35)
+
+    @Test
     fun everyClusterTokenIsTranslated() = assertParity("cluster_", floor = 50)
 
     @Test

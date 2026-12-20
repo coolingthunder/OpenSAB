@@ -1,5 +1,6 @@
 package com.opensab.cluster
 
+import kotlinx.coroutines.flow.flowOf
 import com.opensab.cluster.NoInterruptions
 import com.opensab.domain.audio.NoAudioFocus
 import com.opensab.domain.audio.NoCuePlayer
@@ -95,6 +96,47 @@ class BaseStateManagerTest {
         },
         cuePlayer = NoCuePlayer
     )
+
+    @Test
+    fun queuedReplacementCannotOverwriteAnInterrupt() = runTest {
+        for (claim in listOf("Crash", "Call", "Message", "Garage")) {
+            verifyQueuedReplacement(claim)
+        }
+    }
+
+    private suspend fun TestScope.verifyQueuedReplacement(claim: String) {
+        val input = FakeInputDispatcher()
+        val interrupts = TestInterruptSource()
+        val page = WorkingStubPage("working", liveScreen(), outcome = {
+            NavigationAction.Replace(StubPageProvider("late", liveScreen()))
+        })
+        val engine = manager(RecordingScreenProjector(), page, interruptSource = interrupts)
+        engine.start(input, backgroundScope)
+        runCurrent()
+        input.enterMode(DashboardMode.SAB_MODE)
+        runCurrent()
+        input.openMusic()
+        runCurrent()
+        page.release()
+        interrupts.claim(StubPageProvider(claim, liveScreen()))
+        runCurrent()
+        assertTrue(page.finished)
+        assertEquals(claim, engine.stack.peek()?.name)
+        engine.stop()
+    }
+
+    @Test
+    fun withdrawingCallDiscardsTransientBasePage() = testScope.runTest {
+        val input = FakeInputDispatcher()
+        val interrupts = TestInterruptSource()
+        val page = StubPageProvider("dial", liveScreen(), onResumeBehavior = ResumeBehavior.DISCARD)
+        val engine = manager(RecordingScreenProjector(), page, interruptSource = interrupts)
+        engine.start(input, backgroundScope)
+        input.openMusic()
+        interrupts.claim(StubPageProvider("Call", liveScreen()))
+        interrupts.claim(null)
+        assertEquals("RootMenu", engine.stack.peek()?.name)
+    }
 
     @Test
     fun projectsTheRootMenuFrameWhenSabModeIsEntered() = testScope.runTest {
@@ -959,11 +1001,11 @@ class BaseStateManagerTest {
         sessionScope = testScope.backgroundScope,
         audioFocus = NoAudioFocus,
         verbosity = { VoiceVerbosity.STANDARD },
-        inCall = { false }
+        inCall = flowOf(false)
     )
 
     private fun narratingVoiceOf(synthesizer: MockSpeechSynthesizer) =
-        PageVoice({ request -> "said:${request.token}" }, synthesizer, sessionScope = testScope.backgroundScope, audioFocus = NoAudioFocus, verbosity = { VoiceVerbosity.STANDARD }, inCall = { false })
+        PageVoice({ request -> "said:${request.token}" }, synthesizer, sessionScope = testScope.backgroundScope, audioFocus = NoAudioFocus, verbosity = { VoiceVerbosity.STANDARD }, inCall = flowOf(false))
 
     private suspend fun FakeInputDispatcher.openMusic() {
         enterMode(DashboardMode.SAB_MODE)
@@ -1471,7 +1513,7 @@ class BaseStateManagerTest {
             audioFocus = audioFocus,
             sessionScope = backgroundScope,
             verbosity = { VoiceVerbosity.STANDARD },
-            inCall = { false }
+            inCall = flowOf(false)
         )
         voice.say(listOf(SpeechRequest(SpeechToken.ROOT_MUSIC)))
         assertEquals(0, abandonCount)
@@ -1547,5 +1589,56 @@ class BaseStateManagerTest {
 
         assertEquals(listOf("said:ROOT_WEATHER_EMPTY"), afterMount)
         assertEquals(afterMount, synthesizer.utterances.map { it.text })
+    }
+
+
+    @Test
+    fun queuedSelectCannotReachNewInterrupt() = runTest {
+        val input = FakeInputDispatcher()
+        val interrupts = TestInterruptSource()
+        val engine = manager(RecordingScreenProjector(), interruptSource = interrupts)
+        engine.start(input, backgroundScope)
+        runCurrent()
+        input.enterMode(DashboardMode.SAB_MODE)
+        runCurrent()
+        var presses = 0
+        interrupts.claim(StubPageProvider("Crash", liveScreen(), inputResult = {
+            presses++
+            NavigationAction.None
+        }))
+        input.press(FunctionId.SELECT)
+        runCurrent()
+        assertEquals(0, presses)
+        input.press(FunctionId.SELECT)
+        runCurrent()
+        assertEquals(1, presses)
+        engine.stop()
+    }
+
+    @Test
+    fun lateDeliveryCannotConfirmAnotherPage() {
+        val mirror = ProjectionMirror()
+        val token = mirror.publishPage(StubPageProvider("A", liveScreen()).mirror(), emptyList())
+        mirror.publishPage(StubPageProvider("B", liveScreen()).mirror(), emptyList())
+        mirror.publishDelivery(token, MirrorDelivery.Confirmed)
+        assertEquals(MirrorDelivery.InFlight, (mirror.state.value as MirrorState.Projecting).delivery)
+    }
+
+
+    @Test
+    fun mirrorPressTargetingPreviousRenderIsDropped() = testScope.runTest {
+        val mirror = ProjectionMirror()
+        val input = FakeInputDispatcher()
+        val engine = manager(RecordingScreenProjector(), projectionMirror = mirror)
+        engine.start(input, backgroundScope)
+        input.enterMode(DashboardMode.SAB_MODE)
+        val old = mirror.state.value as MirrorState.Projecting
+        engine.invalidate()
+        val current = mirror.state.value as MirrorState.Projecting
+        input.injectMirrorPress(FunctionId.NEXT, old.renderToken)
+        assertEquals(current, mirror.state.value)
+        input.injectMirrorPress(FunctionId.NEXT, current.renderToken)
+        assertTrue(current != mirror.state.value)
+        engine.stop()
     }
 }

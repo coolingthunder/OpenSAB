@@ -52,7 +52,7 @@ class AclBroadcastHandler(
                 autoDisconnectEnabled = appSettings.autoDisconnect
             )
             decision = decided
-            Log.d("BluetoothDeviceStateReceiver: action=$action, device=$deviceName ($deviceAddress) -> decision=$decided")
+            Log.d("BluetoothDeviceStateReceiver: action=$action, device=[redacted] ($deviceAddress) -> decision=$decided")
             when (decided) {
                 is AutoConnectDecision.Connect -> {
                     Log.i("Auto-connecting to known vehicle: ${decided.macAddress}")
@@ -67,7 +67,7 @@ class AclBroadcastHandler(
         }
         if (finished == null) {
             if (decision == null) {
-                Log.w("BluetoothDeviceStateReceiver: action=$action, device=$deviceName ($deviceAddress) gave up after $budget without a decision")
+                Log.w("BluetoothDeviceStateReceiver: action=$action, device=[redacted] ($deviceAddress) gave up after $budget without a decision")
             } else {
                 Log.w("BluetoothDeviceStateReceiver: session start still pending after $budget; releasing the broadcast, the bootstrapper fallback keeps running")
             }

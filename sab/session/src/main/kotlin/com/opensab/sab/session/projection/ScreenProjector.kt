@@ -123,7 +123,7 @@ class DefaultScreenProjector(
             _renderState.value = RenderState.Projecting(baseFrame = frame, activePopUp = activePopUp)
             return@runCatchingCancellable shownReceipt
         }
-        Log.v("Transmitting base screen frame [${payload.size} bytes]: ${payload.joinToString(" ") { "%02X".format(it) }}")
+        frame.logStructure()
 
         forgetShownBase()
         val generation = shownBaseGeneration
@@ -158,7 +158,7 @@ class DefaultScreenProjector(
             iconId = popUp.icon,
             iconTintColorId = ColorId.PURE_WHITE,
             text = popUp.message,
-            textColorId = ColorId.PURE_WHITE,
+            textColorId = ColorId.PURE_WHITE.takeIf { popUp.message.isNotEmpty() },
             leftActionIconId = popUp.leftActionIcon ?: IconId.IC_NONE,
             leftActionIconTintColorId = popUp.leftActionIcon?.let { ColorId.NEGATIVE },
             leftActionBgColorId = popUp.leftActionIcon?.let { ColorId.NEGATIVE },
@@ -169,7 +169,7 @@ class DefaultScreenProjector(
 
         val payload = popUpFrame.encode()
         forgetShownBase()
-        Log.v("Transmitting modal popup: '${popUp.message}' [${payload.size} bytes]: ${payload.joinToString(" ") { "%02X".format(it) }}")
+        popUpFrame.logStructure()
 
         val receipt = controlPointGateway.dispatch(
             transport = currentTransport,
@@ -196,7 +196,7 @@ class DefaultScreenProjector(
         if (currentTransport != null) {
             val dismissFrame = ProjectionFrame.DismissModal(requestId = requestIdGenerator.nextId())
             val payload = dismissFrame.encode()
-            Log.v("Transmitting dismiss modal frame [${payload.size} bytes]: ${payload.joinToString(" ") { "%02X".format(it) }}")
+            dismissFrame.logStructure()
             controlPointGateway.dispatch(
                 transport = currentTransport,
                 commandId = dismissFrame.commandId,
@@ -228,7 +228,7 @@ class DefaultScreenProjector(
             indicatorMask = mask
         )
         val payload = frame.encode()
-        Log.v("Transmitting active indicators mask 0x%02X [${payload.size} bytes]: ${payload.joinToString(" ") { "%02X".format(it) }}", mask)
+        frame.logStructure()
 
         // The status bar lives on top of whatever page is mounted, so neither currentBaseFrame nor
         // renderState change here.
@@ -249,3 +249,25 @@ class DefaultScreenProjector(
     /** Byte 1 of every frame is its requestId, the one byte a repaint always changes. */
     private fun ByteArray.withoutRequestId(): ByteArray = copyOf().also { if (it.size > 1) it[1] = 0 }
 }
+
+private fun ProjectionFrame.logStructure() {
+    when (this) {
+        is ProjectionFrame.LiveScreen -> logScreen(contentIconId, bodyBgColorId, headerText, contentTextLine1, contentTextLine2)
+        is ProjectionFrame.MenuScreen -> logScreen(contentIconId, bodyBgColorId, headerText, contentTextLine1, contentTextLine2)
+        is ProjectionFrame.PopUp -> Log.d(
+            "PopUp requestId=%d icon=%s bg=%s lineBytes=%d", requestId, iconId, bgColorId, text.byteCount()
+        )
+        is ProjectionFrame.ActiveIndicators -> Log.d("ActiveIndicators requestId=%d mask=0x%02X", requestId, indicatorMask)
+        is ProjectionFrame.DismissModal -> Log.d("DismissModal requestId=%d", requestId)
+        is ProjectionFrame.RequestSabMode -> Log.d("RequestSabMode requestId=%d", requestId)
+    }
+}
+
+private fun ProjectionFrame.logScreen(icon: IconId, bg: ColorId, header: String?, first: String?, second: String?) {
+    Log.d(
+        "%s requestId=%d icon=%s bg=%s headerBytes=%d lineBytes=%d,%d",
+        javaClass.simpleName, requestId, icon, bg, header.byteCount(), first.byteCount(), second.byteCount()
+    )
+}
+
+private fun String?.byteCount() = this?.encodeToByteArray()?.size ?: 0

@@ -37,7 +37,7 @@ sealed interface ReplyState {
      * the page for the reason [NotSent] keeps its text: there is no way to reach this face without
      * the thing it needs to leave it.
      */
-    data class Choosing(val index: Int, val from: ReplyState) : ReplyState
+    data class Choosing(val index: Int, val replies: List<String>, val from: ReplyState) : ReplyState
 
     /** [text] is with the messaging app and not yet acknowledged. */
     data class Sending(val text: String) : ReplyState

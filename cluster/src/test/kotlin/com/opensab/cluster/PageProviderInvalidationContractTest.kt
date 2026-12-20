@@ -186,7 +186,6 @@ class PageProviderInvalidationContractTest {
             recognizer = recognizer,
             directory = directory,
             dialer = MockCallDialer(),
-            livePageFactory = { StubPageProvider("stub", ProjectionFrame.RequestSabMode(1)) },
             copy = englishClusterText,
             activeCall = MutableStateFlow<CallInfo?>(null),
             volumeSource = null

@@ -246,6 +246,12 @@ class SessionPipelineIntegrationTest {
                 "Expected the ungranted-handover warning, got: $recorded",
                 recorded.any { it.contains("has NOT granted SAB_MODE") }
             )
+            assertTrue(
+                recorded.any { "SAB_MODE handover timed out" in it && "blind projection" in it }
+            )
+            assertTrue(
+                recorded.none { "frames are being acknowledged" in it }
+            )
 
             rig.disconnect()
         } finally {

@@ -31,6 +31,16 @@ class PendingIntentCallCommandsTest {
     )
 
     @Test
+    fun expiredOrDeniedIntentReportsFailure() {
+        for (error in listOf(Exception("expired"), SecurityException())) {
+            val commands = PendingIntentCallCommands("answer", "reject", "end", null) { throw error }
+            assertEquals(false, commands.answer())
+            assertEquals(false, commands.reject())
+            assertEquals(false, commands.disconnect())
+        }
+    }
+
+    @Test
     fun answerFiresTheAnswerIntent() {
         commands().answer()
 
@@ -85,9 +95,18 @@ class PendingIntentCallCommandsTest {
         var rejects = 0
         var disconnects = 0
 
-        override fun answer() { answers++ }
-        override fun reject() { rejects++ }
-        override fun disconnect() { disconnects++ }
+        override fun answer(): Boolean {
+            answers++
+            return true
+        }
+        override fun reject(): Boolean {
+            rejects++
+            return true
+        }
+        override fun disconnect(): Boolean {
+            disconnects++
+            return true
+        }
     }
 
     private companion object {

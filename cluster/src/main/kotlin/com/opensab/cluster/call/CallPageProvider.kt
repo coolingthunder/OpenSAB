@@ -4,13 +4,13 @@ import com.opensab.cluster.LiveScreenPresets
 import com.opensab.cluster.NavigationAction
 import com.opensab.cluster.ResumeBehavior
 import com.opensab.cluster.SpeakingPage
+import com.opensab.cluster.WorkingPage
 import com.opensab.cluster.mirror.MIRROR_REQUEST_ID
 import com.opensab.cluster.mirror.MirrorAction
 import com.opensab.cluster.mirror.MirrorActionToken
 import com.opensab.cluster.mirror.MirrorPage
 import com.opensab.cluster.mirror.MirrorSlot
 import com.opensab.cluster.mirror.mirrorPageOf
-import com.opensab.cluster.redrawOn
 import com.opensab.cluster.text.ClusterTextResolver
 import com.opensab.cluster.text.ClusterToken
 import com.opensab.domain.call.CallInfo
@@ -24,6 +24,10 @@ import com.opensab.sab.protocol.assignment.FunctionId
 import com.opensab.sab.protocol.projection.ProjectionFrame
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.transform
 
 /** Live telephony page: BACK hangs up or rejects, SELECT is the only way to answer. */
@@ -32,7 +36,19 @@ class CallPageProvider(
     private val copy: ClusterTextResolver,
     private val telecomAdapter: TelecomAdapter?,
     private val volumeSource: VolumeSource?
-) : SpeakingPage {
+) : SpeakingPage, WorkingPage {
+
+    private var seenLive: Boolean = isLive
+
+    internal val isLive: Boolean
+        get() = when (activeCall.value?.status) {
+            CallStatus.ACTIVE, CallStatus.RINGING -> true
+            else -> false
+        }
+
+    /** True once a live call this page was mounted for has ended and no live call remains. */
+    internal val shouldPopWhenStale: Boolean
+        get() = seenLive && !isLive
 
     override val name: String = "CallPage"
 
@@ -79,8 +95,7 @@ class CallPageProvider(
      * [MirrorActionToken.ACCEPT_CALL] stays declared but disabled — it holds its slot showing that
      * right now it leads nowhere, instead of vanishing and shifting the rest under a glance.
      *
-     * `BACK` keeps its effect in all three states — the branch always returns `Pop` — so it is
-     * always enabled; only its label moves, following the state the frame paints.
+     * BACK requests rejection or hangup. The live notification owns withdrawal of the controls.
      */
     override fun mirror(): MirrorPage {
         val status = activeCall.value?.status
@@ -152,11 +167,30 @@ class CallPageProvider(
                     emit(listOf(request))
                 }
             } else {
+                if (announcedCall != null) emit(emptyList())
                 announcedCall = null
             }
         }
 
-    override val invalidations: Flow<Unit> = redrawOn(activeCall)
+    override val invalidations: Flow<Unit> = activeCall
+        .drop(1)
+        .filter { call ->
+            call != null && (call.status == CallStatus.RINGING || call.status == CallStatus.ACTIVE)
+        }
+        .map {}
+
+    /**
+     * When mounted for a live call (including from the carousel in IGNORE mode), pops itself once
+     * no live call remains so the rider is never stranded on an empty standby screen.
+     */
+    override suspend fun work(): NavigationAction {
+        if (isLive) seenLive = true
+        if (!isLive) return if (seenLive) NavigationAction.Pop else NavigationAction.None
+        activeCall.first { call ->
+            call == null || (call.status != CallStatus.RINGING && call.status != CallStatus.ACTIVE)
+        }
+        return NavigationAction.Pop
+    }
 
     override fun onInput(functionId: FunctionId): NavigationAction = when (functionId) {
         FunctionId.BACK -> {
@@ -166,7 +200,7 @@ class CallPageProvider(
             } else if (call != null && call.status == CallStatus.RINGING) {
                 telecomAdapter?.rejectCall()
             }
-            NavigationAction.Pop
+            if (isLive) NavigationAction.None else NavigationAction.Pop
         }
 
         FunctionId.MENU -> NavigationAction.Reset

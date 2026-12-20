@@ -7,8 +7,6 @@ handlebar switches. No account, no cloud, no ads.
 [![Latest release](https://img.shields.io/github/v/release/subenoeva/OpenSAB)](../../releases/latest)
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
 
-[<img src="https://raw.githubusercontent.com/ImranR98/Obtainium/main/assets/graphics/badge_obtainium.png" alt="Get it on Obtainium" height="54">](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/subenoeva/OpenSAB)
-
 ---
 
 ## What you get on the dashboard
@@ -23,6 +21,10 @@ handlebar switches. No account, no cloud, no ads.
 | **Phone screen** | A live copy of what the dash is showing, on the phone |
 
 The bike's screen cannot show a map: navigation is the next turn, not the route drawn on a map.
+
+**On the phone, a ride log.** While the bike is connected, every ride is recorded on the phone: the
+route on a street map, speed, altitude, stops and what happened on the way, with statistics and
+export to GPX. It stays on the phone unless you export it, and can be switched off in Settings.
 The limits of each feature are in the [wiki](../../wiki).
 
 ## Will it work with my bike?
@@ -42,21 +44,20 @@ just works. The [list of reported bikes](../../wiki/Compatible-Bikes) is in the 
 
 ## Installing
 
-### With Obtainium (recommended)
+### Download from GitHub Releases
 
-[Obtainium](https://github.com/ImranR98/Obtainium) installs apps straight from their GitHub page and
-tells you when there is a new version, so you never have to check by hand.
+1. Open [GitHub Releases](https://github.com/subenoeva/OpenSAB/releases/latest) on your phone and
+   download the latest signed `.apk` (each release also includes its SHA-256 checksum).
+2. Open the downloaded `.apk` to install OpenSAB. Android will ask you to allow installing apps
+   from your browser or file manager once.
 
-1. Install Obtainium on your phone, from [its page](https://github.com/ImranR98/Obtainium).
-2. On the phone, open this page and tap the **Get it on Obtainium** badge above. If the badge does
-   not open Obtainium, open Obtainium, tap **Add App** and paste
-   `https://github.com/subenoeva/OpenSAB`.
-3. Tap **Install**. Updates show up in Obtainium from then on.
+### Automatic in-app updates
 
-### Or download the APK
-
-Each [release](../../releases) has a signed APK with its SHA-256 checksum. Download it on the
-phone and open it. Android asks you to allow installing apps from your browser or file manager.
+Once installed, OpenSAB checks GitHub Releases automatically when you open the app (never while
+connected to the motorcycle). When a new version is published, OpenSAB shows the release notes,
+downloads and verifies the APK with live progress, guides the one-time **Install unknown apps**
+permission if needed, and launches the Android package installer directly. You can also check
+manually or turn automatic checks off under **Settings › App updates**.
 
 ### Coming from Honda's app?
 
@@ -71,10 +72,16 @@ Open the app, grant the permissions you want and pair the bike. Step by step, wi
 ## Your data
 
 - No account, no server, no analytics, no ads. Google Play Services are not needed.
-- The only thing the app fetches from the internet is the weather forecast, from Open-Meteo, for
-  your approximate location.
+- The app fetches only three things from the internet: the weather forecast, from Open-Meteo, for
+  your approximate location; the map, only when you open one (streets from OpenFreeMap, or
+  satellite imagery from IGN PNOA in Spain or EOX if you pick that layer); and optional app update
+  checks from GitHub Releases (never while riding, and can be switched off in Settings).
+  Recording a ride downloads nothing. The town name next to the weather comes from Android's own
+  geocoder, which on most phones asks Google. Your rides never leave the phone unless you export
+  them.
 - Only Bluetooth is required. Every other permission (notifications, contacts, SMS, phone,
-  microphone, location) unlocks one feature, and the app works without the rest. The
+  microphone, approximate location for the weather, precise location for the ride log) unlocks one
+  feature, and the app works without the rest. The
   [Permissions](../../wiki/Permissions) page says what each one is for.
 
 ## Help

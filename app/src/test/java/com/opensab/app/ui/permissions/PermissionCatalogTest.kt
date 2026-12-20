@@ -78,6 +78,7 @@ class PermissionCatalogTest {
             PermissionId.DRAW_OVERLAYS,
             PermissionId.NOTIFICATIONS,
             PermissionId.LOCATION_WEATHER,
+            PermissionId.LOCATION_RIDES,
             PermissionId.LOCATION_SERVICES,
             PermissionId.MICROPHONE,
             PermissionId.CONTACTS,
@@ -95,12 +96,25 @@ class PermissionCatalogTest {
     }
 
     @Test
-    fun `should show twelve rows on android 12 and thirteen from android 13`() {
+    fun `should show thirteen rows on android 12 and fourteen from android 13`() {
         for (sdkInt in listOf(26, 30, 31)) {
-            assertEquals("API $sdkInt", 12, PermissionCatalog.entriesFor(sdkInt).size)
+            assertEquals("API $sdkInt", 13, PermissionCatalog.entriesFor(sdkInt).size)
         }
         for (sdkInt in listOf(33, 37)) {
-            assertEquals("API $sdkInt", 13, PermissionCatalog.entriesFor(sdkInt).size)
+            assertEquals("API $sdkInt", 14, PermissionCatalog.entriesFor(sdkInt).size)
+        }
+    }
+
+    /** Android 12+ only grants the precise location when it is asked for together with the approximate one. */
+    @Test
+    fun `the ride log asks for the precise location together with the approximate one`() {
+        for (sdkInt in apiLevels) {
+            val entry = require(sdkInt, PermissionId.LOCATION_RIDES)
+            assertEquals(
+                listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
+                entry.permissions
+            )
+            assertEquals(false, entry.essential)
         }
     }
 

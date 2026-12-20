@@ -1,5 +1,13 @@
 package com.opensab.app
 
+import kotlinx.coroutines.Dispatchers
+import com.opensab.app.source.ride.AndroidDeviceState
+import com.opensab.app.ui.rides.CachedRideExports
+import kotlinx.coroutines.flow.MutableStateFlow
+import com.opensab.app.source.ride.RideSavedNotifier
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
@@ -42,6 +50,12 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var foregroundPromoter: ForegroundPromoter
 
+    @Inject
+    lateinit var rideExports: CachedRideExports
+
+    @Inject
+    lateinit var deviceState: AndroidDeviceState
+
     /**
      * Resolved here and not only inside `OpenSabApp`, because the splash needs something to wait
      * on and a composable is not available yet when it has to be told what to wait for.
@@ -52,11 +66,15 @@ class MainActivity : ComponentActivity() {
      */
     private val startViewModel: AppStartViewModel by viewModels()
 
+    /** A ride the saved-ride notice asked to open; cleared once the navigation has shown it. */
+    private val rideToOpen = MutableStateFlow<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // Before super.onCreate: this is what swaps the launch theme for postSplashScreenTheme, and
         // it has to happen before the window is created to have anything to swap.
         val splashScreen = installSplashScreen()
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) rideToOpen.value = intent?.getStringExtra(RideSavedNotifier.EXTRA_RIDE_ID)
 
         // The frame in which the start route is not known yet is left blank rather than filled
         // with a guess. The splash covers it: no NavDisplay is composed until DataStore has
@@ -132,10 +150,16 @@ class MainActivity : ComponentActivity() {
                     // the app from ever drawing under the system bars. Every screen below
                     // takes the insets it needs, and decides which of them it wants to scroll
                     // content under.
-                    OpenSabApp()
+                    val ride by rideToOpen.collectAsState()
+                    OpenSabApp(openRideId = ride, onRideOpened = { rideToOpen.value = null })
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        intent.getStringExtra(RideSavedNotifier.EXTRA_RIDE_ID)?.let { rideToOpen.value = it }
     }
 
     /**
@@ -145,5 +169,9 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         foregroundPromoter.onUiVisible()
+        // The precise permission has no broadcast: coming back from the dialog or the settings is when it changes.
+        deviceState.refreshGnss()
+        val now = System.currentTimeMillis()
+        lifecycleScope.launch(Dispatchers.IO) { rideExports.sweep(now) }
     }
 }

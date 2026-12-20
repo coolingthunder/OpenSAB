@@ -11,6 +11,8 @@ import com.opensab.app.ui.permissions.PermissionStatus
 import com.opensab.app.ui.permissions.PermissionStatusReader
 import com.opensab.cluster.ClusterHandoverCoordinator
 import com.opensab.cluster.mirror.MirrorState
+import com.opensab.cluster.mirror.MirrorPage
+import com.opensab.sab.protocol.assignment.ColorId
 import com.opensab.cluster.mirror.ProjectionMirror
 import com.opensab.domain.music.MusicManager
 import com.opensab.domain.music.MusicState
@@ -149,16 +151,6 @@ class DashboardViewModelTest {
         assertEquals(PlaybackStatus.PLAYING, music.status)
     }
 
-    @Test
-    fun openSettingsIntentEmitsNavigateToSettings() = runTest {
-        val viewModel = createViewModel()
-
-        viewModel.uiEvents.test {
-            viewModel.sendIntent(DashboardUiIntent.OpenSettings)
-            assertTrue(awaitItem() is DashboardUiEvent.NavigateToSettings)
-            cancelAndIgnoreRemainingEvents()
-        }
-    }
 
     // -------------------------------------------------------------------------------------------
     // Mirror
@@ -182,9 +174,11 @@ class DashboardViewModelTest {
     @Test
     fun `a tap on a zone injects that very press`() = runTest {
         val dispatcher = RecordingMirrorInputDispatcher()
-        val viewModel = createViewModel(inputDispatcher = dispatcher)
+        val mirror = ProjectionMirror()
+        val viewModel = createViewModel(projectionMirror = mirror, inputDispatcher = dispatcher)
+        val token = mirror.mountPage()
 
-        viewModel.sendIntent(DashboardUiIntent.MirrorAction(FunctionId.SELECT))
+        viewModel.sendIntent(DashboardUiIntent.MirrorAction(FunctionId.SELECT, token))
         runCurrent()
 
         assertEquals(listOf(FunctionId.SELECT), dispatcher.injected)
@@ -198,9 +192,11 @@ class DashboardViewModelTest {
     @Test
     fun `a refused press leaves the screen standing`() = runTest {
         val dispatcher = RecordingMirrorInputDispatcher().apply { refuse = true }
-        val viewModel = createViewModel(inputDispatcher = dispatcher)
+        val mirror = ProjectionMirror()
+        val viewModel = createViewModel(projectionMirror = mirror, inputDispatcher = dispatcher)
+        val token = mirror.mountPage()
 
-        viewModel.sendIntent(DashboardUiIntent.MirrorAction(FunctionId.SELECT))
+        viewModel.sendIntent(DashboardUiIntent.MirrorAction(FunctionId.SELECT, token))
         runCurrent()
 
         assertEquals(listOf(FunctionId.SELECT), dispatcher.injected)
@@ -359,7 +355,7 @@ class DashboardViewModelTest {
         override suspend fun requestSabMode(transport: GattTransport, requestId: Int): Result<Unit> =
             Result.success(Unit)
 
-        override suspend fun injectMirrorPress(functionId: FunctionId): Result<Unit> {
+        override suspend fun injectMirrorPress(functionId: FunctionId, renderToken: Long?): Result<Unit> {
             injected += functionId
             return if (refuse) {
                 Result.failure(IllegalStateException("The cluster has not granted SAB_MODE"))
@@ -400,4 +396,24 @@ class DashboardViewModelTest {
             return handoverFailure?.let { Result.failure(it) } ?: Result.success(Unit)
         }
     }
+
+
+    @Test
+    fun staleTapAfterMirrorClearsIsDropped() = runTest {
+        val dispatcher = RecordingMirrorInputDispatcher()
+        val mirror = ProjectionMirror()
+        val viewModel = createViewModel(projectionMirror = mirror, inputDispatcher = dispatcher)
+        val token = mirror.mountPage()
+        mirror.clear()
+        mirror.mountPage()
+        viewModel.sendIntent(DashboardUiIntent.MirrorAction(FunctionId.SELECT, token))
+        runCurrent()
+        assertEquals(emptyList<FunctionId>(), dispatcher.injected)
+    }
+
+
+    private fun ProjectionMirror.mountPage() = publishPage(
+        MirrorPage("Music", null, emptyList(), ColorId.ORANGE, emptyList()),
+        emptyList()
+    )
 }

@@ -24,7 +24,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Message
@@ -78,6 +77,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.opensab.app.R
 import com.opensab.app.theme.OpenSABTheme
+import com.opensab.app.ui.common.OpenSabShapes
+import com.opensab.app.ui.common.openSabBorder
 import com.opensab.domain.settings.RootMenuEntry
 import com.opensab.domain.settings.RootMenuRow
 import com.opensab.domain.settings.canHide
@@ -252,16 +253,22 @@ private fun RootMenuSettingsRow(
     val moveUp = stringResource(R.string.root_menu_settings_move_up)
     val moveDown = stringResource(R.string.root_menu_settings_move_down)
 
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        color = if (elevation > 0.dp) {
-            MaterialTheme.colorScheme.surfaceContainerHigh
-        } else {
-            MaterialTheme.colorScheme.surface
-        },
-        shadowElevation = elevation
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
     ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = OpenSabShapes.Card,
+            border = openSabBorder(),
+            color = if (elevation > 0.dp) {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            } else {
+                MaterialTheme.colorScheme.surfaceContainer
+            },
+            shadowElevation = elevation
+        ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Row(
                 modifier = Modifier
@@ -320,6 +327,7 @@ private fun RootMenuSettingsRow(
                 )
             }
         }
+    }
     }
 }
 

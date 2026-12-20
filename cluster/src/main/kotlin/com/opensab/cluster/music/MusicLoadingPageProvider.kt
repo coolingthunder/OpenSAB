@@ -48,6 +48,8 @@ class MusicLoadingPageProvider(
     private val timeoutDuration: Duration = 8.seconds
 ) : WorkingPage, SpeakingPage {
 
+    private val playStarted = java.util.concurrent.atomic.AtomicBoolean()
+
     override val name: String = "MusicLoadingPage"
 
     override val speech: Flow<List<SpeechRequest>> = flow {
@@ -107,7 +109,9 @@ class MusicLoadingPageProvider(
 
     override suspend fun work(): NavigationAction {
         return try {
-            musicManager?.play()
+            if (musicState.value.status != PlaybackStatus.PLAYING && playStarted.compareAndSet(false, true)) {
+                musicManager?.play()
+            }
             withTimeoutOrNull(timeoutDuration) {
                 musicState.first { state ->
                     state.status == PlaybackStatus.PLAYING

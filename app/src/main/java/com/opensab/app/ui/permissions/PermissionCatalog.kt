@@ -8,6 +8,7 @@ enum class PermissionId {
     BATTERY_UNRESTRICTED,
     DRAW_OVERLAYS,
     LOCATION_WEATHER,
+    LOCATION_RIDES,
     MICROPHONE,
     CONTACTS,
     PLACE_CALLS,
@@ -136,6 +137,14 @@ object PermissionCatalog {
                 kind = PermissionKind.RUNTIME,
                 essential = false,
                 permissions = listOf(ACCESS_COARSE_LOCATION)
+            )
+        )
+        add(
+            PermissionEntry(
+                id = PermissionId.LOCATION_RIDES,
+                kind = PermissionKind.RUNTIME,
+                essential = false,
+                permissions = listOf(ACCESS_FINE_LOCATION, ACCESS_COARSE_LOCATION)
             )
         )
         add(

@@ -29,6 +29,7 @@ class SessionJournalLifecycleTest {
         summarizer: SessionSummarizer = SessionSummarizer(),
         limitBytes: () -> Long = { limit },
         zone: () -> ZoneId = { MADRID },
+        startPending: Boolean = false,
     ) = SessionJournal(
         root = root,
         exportDir = exportDir,
@@ -38,6 +39,7 @@ class SessionJournalLifecycleTest {
         executor = executor,
         writer = JournalFileWriter.APPENDING,
         summarizer = summarizer,
+        startPending = startPending,
     )
 
     private fun SessionJournal.appendAt(iso: String, p: Char, msg: String) {
@@ -271,5 +273,75 @@ class SessionJournalLifecycleTest {
         val restarted = ManualJournalExecutor()
         journal(executor = restarted, limitBytes = { 1L })
         restarted.runAll()   // must not throw
+    }
+
+    @Test
+    fun disablingRecordingClosesOpenSessionDropsNewEntriesAndKeepsReaderWorking() {
+        journal.appendAt("2026-09-24T18:00:00Z", 'I', "SabSession #1 opened for 02:00:00:00:00:01 (origin=RECEIVER)")
+        journal.appendAt("2026-09-24T18:00:05Z", 'I', "SabSession #1 started 1 participants: Test")
+        clock.set("2026-09-24T18:00:10Z")
+
+        journal.setEnabled(false)
+        executor.runAll()
+
+        val summary = readSummary("2026-09-24_20-00-00_s1")
+        assertEquals(CloseKind.TRUNCATED, summary.closeKind)
+
+        // While disabled, neither day logs nor new session files are written.
+        journal.appendAt("2026-09-24T18:01:00Z", 'I', "Should not be written to day log")
+        journal.appendAt("2026-09-24T18:02:00Z", 'I', "SabSession #2 opened for 02:00:00:00:00:01 (origin=RECEIVER)")
+        assertFalse(File(root, "days/2026-09-24.log").exists())
+        assertFalse(File(root, "sessions/2026-09-24_20-02-00_s2.log").exists())
+
+        // Existing sessions remain readable while recording is disabled.
+        val listing = AtomicReference<List<SessionListing>>()
+        journal.listSessions { listing.set(it) }
+        executor.runAll()
+        assertEquals(1, listing.get().size)
+
+        // Re-enabling resumes recording normally.
+        journal.setEnabled(true)
+        journal.appendAt("2026-09-24T18:03:00Z", 'I', "Back online")
+        assertTrue(File(root, "days/2026-09-24.log").readText().contains("Back online"))
+    }
+
+    @Test
+    fun disablingRecordingClearsStalePrologueBeforeReenabling() {
+        journal.appendAt("2026-09-24T18:00:00Z", 'I', "Stale line before disable")
+        clock.set("2026-09-24T18:00:01Z")
+        journal.setEnabled(false)
+        journal.setEnabled(true)
+        journal.appendAt("2026-09-24T18:00:05Z", 'I', "SabSession #1 opened for 02:00:00:00:00:01 (origin=RECEIVER)")
+
+        val logText = File(root, "sessions/2026-09-24_20-00-05_s1.log").readText()
+        assertFalse(logText.contains("Stale line before disable"))
+    }
+
+    @Test
+    fun startingPendingWritesNothingWhenDisabledBeforeFirstFlush() {
+        val pending = journal(startPending = true)
+        pending.appendAt("2026-09-24T18:00:00Z", 'I', "Cold start line")
+        pending.appendAt("2026-09-24T18:00:01Z", 'I', "SabSession #1 opened for 02:00:00:00:00:01 (origin=RECEIVER)")
+        assertFalse(File(root, "days").exists())
+        assertFalse(File(root, "sessions").exists())
+
+        pending.setEnabled(false)
+        executor.runAll()
+
+        assertFalse(File(root, "days").exists())
+        assertFalse(File(root, "sessions").exists())
+    }
+
+    @Test
+    fun startingPendingFlushesBufferedStartupEntriesWhenEnabled() {
+        val pending = journal(startPending = true)
+        pending.appendAt("2026-09-24T18:00:00Z", 'I', "Cold start line 1")
+        pending.appendAt("2026-09-24T18:00:01Z", 'I', "Cold start line 2")
+        assertFalse(File(root, "days").exists())
+
+        pending.setEnabled(true)
+
+        val dayLog = File(root, "days/2026-09-24.log").readText()
+        assertTrue(dayLog.indexOf("Cold start line 1") in 0 until dayLog.indexOf("Cold start line 2"))
     }
 }

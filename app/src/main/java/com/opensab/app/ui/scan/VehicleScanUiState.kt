@@ -66,7 +66,6 @@ sealed interface VehicleScanUiIntent {
     /** Sent on ON_RESUME. */
     data object RefreshPermissions : VehicleScanUiIntent
     data object OpenPermissions : VehicleScanUiIntent
-    data object OpenSettings : VehicleScanUiIntent
 }
 
 sealed interface VehicleScanUiEvent {
@@ -74,5 +73,4 @@ sealed interface VehicleScanUiEvent {
     data class ShowError(val error: ScanError) : VehicleScanUiEvent
     data object NavigateToDashboard : VehicleScanUiEvent
     data object NavigateToPermissions : VehicleScanUiEvent
-    data object NavigateToSettings : VehicleScanUiEvent
 }

@@ -218,4 +218,18 @@ class MessageInterruptSourceTest {
         assertNull("yielding withdraws the claim", seen.last())
         job.cancel()
     }
+
+
+    @Test
+    fun waitsForDelayedIgnorePreference() = testScope.runTest {
+        val mode = kotlinx.coroutines.flow.MutableSharedFlow<InboundMessageMode>()
+        val source = MessageInterruptSource(MutableStateFlow(true), mode, { error("unexpected prompt") }, { error("unexpected read") })
+        val seen = mutableListOf<PageProvider?>()
+        backgroundScope.launch { source.interrupting.collect { seen += it } }
+        runCurrent()
+        org.junit.Assert.assertTrue(seen.isEmpty())
+        mode.emit(InboundMessageMode.IGNORE)
+        runCurrent()
+        org.junit.Assert.assertEquals(listOf<PageProvider?>(null), seen)
+    }
 }

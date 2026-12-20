@@ -52,6 +52,20 @@ class CallNotificationBusTest {
      * live call is a state, and if it is still alive the cluster has to find out.
      */
     @Test
+    fun refreshingHeldCallKeepsReplayOrder() = runTest {
+        val bus = CallNotificationBus()
+        val a = ringing("A", 2)
+        val b = ringing("B")
+        bus.post(ringing("A"))
+        bus.post(b)
+        bus.post(a)
+        val seen = mutableListOf<CallNotificationEvent>()
+        backgroundScope.launch { bus.events.toList(seen) }
+        runCurrent()
+        assertEquals(listOf(a, b), seen)
+    }
+
+    @Test
     fun aLateCollectorFindsTheCallThatIsStillLive() = runTest {
         val bus = CallNotificationBus()
         val notification = CallNotification(
@@ -223,9 +237,9 @@ class CallNotificationBusTest {
     }
 
     private object NoCallCommands : CallCommands {
-        override fun answer() = Unit
-        override fun reject() = Unit
-        override fun disconnect() = Unit
+        override fun answer() = false
+        override fun reject() = false
+        override fun disconnect() = false
     }
 
     private companion object {

@@ -1,5 +1,8 @@
 package com.opensab.app
 
+import com.opensab.app.source.ai.MemoryPressureObserver
+import com.opensab.app.source.ride.RideSavedNotifier
+import com.opensab.domain.ai.AutoRideSummaryCoordinator
 import android.app.Activity
 import android.app.Application
 import android.os.Bundle
@@ -7,6 +10,7 @@ import com.opensab.app.di.VerboseLogging
 import com.opensab.app.logging.FacadeAwareDebugTree
 import com.opensab.app.logging.FileLoggingTree
 import com.opensab.app.logging.JournalLimit
+import com.opensab.app.logging.JournalRecordingSwitch
 import com.opensab.app.logging.TimberLogSink
 import com.opensab.app.logging.isDebuggableBuild
 import com.opensab.app.service.AppVisibility
@@ -21,23 +25,27 @@ import timber.log.Timber
 import javax.inject.Inject
 
 /**
- * Owns logging and the only instance of the session journal. In debuggable builds it installs the
- * only [Log] sink, creates the journal and plants Timber's trees; Hilt re-exposes [journalReader]
- * rather than building a journal of its own. A release build creates, plants and installs nothing,
- * so it logs nothing and [journalReader] is [NoSessionJournal].
+ * Owns logging and the only instance of the session journal. In every build it installs the only
+ * [Log] sink, creates the on-device session journal (enabled by default and controllable from
+ * Settings), and plants [FileLoggingTree]; Hilt re-exposes [journalReader] rather than building a
+ * journal of its own. Only debuggable builds plant [FacadeAwareDebugTree] for logcat output.
  *
- * The order in [onCreate] matters: [JournalLimit] and [verboseLogging] start reading the settings
- * the moment they are resolved, and that read can log, so the sink is installed first; the
- * journal has to exist before the tree that writes to it is planted.
+ * The order in [onCreate] matters: [JournalLimit], [JournalRecordingSwitch] and [verboseLogging]
+ * start reading the settings the moment they are resolved, and that read can log, so the sink is
+ * installed first; the journal has to exist before the tree that writes to it is planted.
  *
  * It also feeds [AppVisibility] from the activity lifecycle, in every build.
  */
 @HiltAndroidApp
 class OpenSabApplication : Application() {
 
-    /** Lazy so that a release build never starts reading a limit nobody uses. */
+    /** Lazy so settings reads wait until the log sink is installed. */
     @Inject
     lateinit var journalLimit: Lazy<JournalLimit>
+
+    /** Lazy for the same reason: resolving it starts the settings read. */
+    @Inject
+    lateinit var journalRecordingSwitch: Lazy<JournalRecordingSwitch>
 
     var journalReader: JournalReader = NoSessionJournal
         private set
@@ -49,6 +57,16 @@ class OpenSabApplication : Application() {
 
     @Inject
     lateinit var appVisibility: AppVisibility
+
+    /** Lazy: resolving it opens the ride store, whose recovery logs, so it waits for the log. */
+    @Inject
+    lateinit var rideSavedNotifier: Lazy<RideSavedNotifier>
+
+    @Inject
+    lateinit var memoryPressureObserver: Lazy<MemoryPressureObserver>
+
+    @Inject
+    lateinit var autoRideSummaryCoordinator: Lazy<AutoRideSummaryCoordinator>
 
     override fun onCreate() {
         super.onCreate()
@@ -63,14 +81,20 @@ class OpenSabApplication : Application() {
         })
         if (isDebuggableBuild()) {
             Timber.plant(FacadeAwareDebugTree())
-            Log.install(TimberLogSink { verboseLogging.get().value })
-            verboseLogging.get()
-            val limit = journalLimit.get()
-            val logDir = getExternalFilesDir(null)?.resolve("logs") ?: filesDir.resolve("logs")
-            val journal = SessionJournal.create(logDir, cacheDir.resolve("exports")) { limit.journalBytes }
-            journalReader = journal
-            Timber.plant(FileLoggingTree(journal))
-            Timber.i("OpenSAB starting up, debug and session journal enabled at %s", logDir.absolutePath)
         }
+        Log.install(TimberLogSink { verboseLogging.get().value })
+        verboseLogging.get()
+        val limit = journalLimit.get()
+        val logDir = getExternalFilesDir(null)?.resolve("logs") ?: filesDir.resolve("logs")
+        val journal = SessionJournal.create(logDir, cacheDir.resolve("exports"), startPending = true) {
+            limit.journalBytes
+        }
+        journalReader = journal
+        Timber.plant(FileLoggingTree(journal))
+        journalRecordingSwitch.get().start(journal::setEnabled)
+        Timber.i("OpenSAB starting up, session journal ready at %s", logDir.absolutePath)
+        rideSavedNotifier.get().start()
+        autoRideSummaryCoordinator.get().start()
+        registerComponentCallbacks(memoryPressureObserver.get())
     }
 }

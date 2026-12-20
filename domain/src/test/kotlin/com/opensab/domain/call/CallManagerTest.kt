@@ -443,14 +443,51 @@ class CallManagerTest {
         callManager.stop()
     }
 
+    @Test
+    fun callLogsKeepAnchorWithoutLeakingCallerOrKey() = runTest {
+        val lines = mutableListOf<String>()
+        val sink = LogSink { _, _, message, args ->
+            lines += if (args.isEmpty()) message.orEmpty() else String.format(message.orEmpty(), *args)
+        }
+        Log.install(sink)
+        try {
+            val callManager = manager()
+            callManager.start(backgroundScope)
+            runCurrent()
+
+            bus.post(ringing(title = "Maria Secret +34600111222"))
+            runCurrent()
+            bus.post(CallNotificationEvent.Removed(DIALER_KEY))
+            runCurrent()
+            callManager.stop()
+
+            assertTrue("expected Call from anchor in logs: $lines", lines.any { it.contains("Call from ") })
+            assertTrue("expected Call ... is gone anchor in logs: $lines", lines.any { it == "Call [redacted] is gone" })
+            assertTrue("caller name leaked in logs: $lines", lines.none { it.contains("Maria Secret") })
+            assertTrue("caller number leaked in logs: $lines", lines.none { it.contains("+34600111222") })
+            assertTrue("notification key leaked in logs: $lines", lines.none { it.contains(DIALER_KEY) })
+        } finally {
+            Log.uninstall(sink)
+        }
+    }
+
     private class CountingCallCommands : CallCommands {
         var answers = 0
         var rejects = 0
         var disconnects = 0
 
-        override fun answer() { answers++ }
-        override fun reject() { rejects++ }
-        override fun disconnect() { disconnects++ }
+        override fun answer(): Boolean {
+            answers++
+            return true
+        }
+        override fun reject(): Boolean {
+            rejects++
+            return true
+        }
+        override fun disconnect(): Boolean {
+            disconnects++
+            return true
+        }
     }
 
     private companion object {

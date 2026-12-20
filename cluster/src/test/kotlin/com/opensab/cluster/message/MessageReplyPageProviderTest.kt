@@ -9,6 +9,7 @@ import com.opensab.cluster.mirror.MirrorSlot
 import com.opensab.cluster.text.ClusterTextResolver
 import com.opensab.cluster.text.englishClusterText
 import com.opensab.domain.audio.Cue
+import com.opensab.domain.message.MessageInfo
 import com.opensab.domain.message.MockMessageSource
 import com.opensab.domain.music.RecordingVolumeSource
 import com.opensab.domain.speech.MockSpeechRecognizer
@@ -59,7 +60,9 @@ class MessageReplyPageProviderTest {
         copy: ClusterTextResolver = englishClusterText
     ) {
         val recognizer = MockSpeechRecognizer()
-        val source = MockMessageSource()
+        val source = MockMessageSource().apply {
+            setMessage(MessageInfo("Alice", "Hello", notificationKey = "A"))
+        }
         val volume = RecordingVolumeSource()
         val sentLinger = MutableStateFlow(linger)
         val quickReplies = MutableStateFlow(quick)
@@ -101,6 +104,33 @@ class MessageReplyPageProviderTest {
     // -------------------------------------------------------------------------------------------
     // Listening
     // -------------------------------------------------------------------------------------------
+
+    @Test
+    fun replacingTheThreadBeforeConfirmationRejectsTheDraft() = testScope.runTest {
+        val h = Harness()
+        h.mount(backgroundScope)
+        runCurrent()
+        h.page.onInput(FunctionId.SELECT)
+        h.source.setMessage(MessageInfo("Bob", "Hello", notificationKey = "B"))
+        h.page.onInput(FunctionId.SELECT)
+        runCurrent()
+        assertTrue(h.source.replied.isEmpty())
+        assertTrue(h.page.state.value is ReplyState.NotSent)
+    }
+
+    @Test
+    fun choosingKeepsTheOriginalOptionsUntilSend() = testScope.runTest {
+        val h = Harness(quick = listOf("Yes", "No"))
+        h.mount(backgroundScope)
+        runCurrent()
+        h.page.onInput(FunctionId.SELECT)
+        h.quickReplies.value = emptyList()
+        h.page.onInput(FunctionId.NEXT)
+        assertEquals("No", h.menu.contentTextLine1)
+        h.page.onInput(FunctionId.SELECT)
+        runCurrent()
+        assertEquals("No", h.source.replied.single())
+    }
 
     @Test
     fun `listens when it mounts`() = testScope.runTest {

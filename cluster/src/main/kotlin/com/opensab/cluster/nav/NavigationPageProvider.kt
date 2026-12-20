@@ -67,8 +67,7 @@ class NavigationPageProvider(
     }
 
     /**
-     * Six zones, one per branch of [onInput] that acts. The list does not change between guidance and standby: every branch keeps its effect
-     * when there is no instruction, so no zone would be honest to drop.
+     * Repeat stays visible but disabled in standby.
      *
      * `VOLUME_MUTE` takes `RIGHT` because `LEFT` already carries `BACK`, and the two arrows carry
      * the dedicated volume ids as aliases: `onInput` routes `PREVIOUS` and `VOLUME_UP` to the same
@@ -81,7 +80,8 @@ class NavigationPageProvider(
             MirrorAction(
                 token = MirrorActionToken.REPEAT_MANEUVER,
                 functionId = FunctionId.SELECT,
-                slot = MirrorSlot.PRIMARY
+                slot = MirrorSlot.PRIMARY,
+                enabled = navInstruction.value != null
             ),
             MirrorAction(
                 token = MirrorActionToken.GO_BACK,

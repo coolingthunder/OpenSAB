@@ -1,5 +1,6 @@
 package com.opensab.app.di
 
+import kotlinx.coroutines.flow.flowOf
 import com.opensab.domain.settings.VoiceVerbosity
 import com.opensab.cluster.DefaultPageProviderFactory
 import com.opensab.domain.audio.NoAudioFocus
@@ -134,8 +135,25 @@ class OrchestratorPageWiringTest {
             handlebarVolumeControl = volumeControlOn,
             inboundCallMode = settings.settingsFlow.map { it.inboundCallMode }.distinctUntilChanged(),
             inboundMessageMode = settings.settingsFlow.map { it.inboundMessageMode }.distinctUntilChanged(),
-            presentation = englishPresentation
+            presentation = englishPresentation,
+            replyQuickReplies = MutableStateFlow(emptyList()),
+            summaryLookup = com.opensab.cluster.ai.NoOpMessageSummaryLookup,
+            onChoosingStateChanged = {},
         )
+
+        val crashController = com.opensab.cluster.safety.CrashAlertController(
+            smsSender = object : com.opensab.domain.message.SmsSender {
+                override suspend fun send(recipientNumber: String, text: String) = true
+            },
+            cuePlayer = NoCuePlayer,
+            currentSettings = { com.opensab.domain.safety.CrashAlertSettings(countdownSeconds = 15) },
+        ).apply { attach(scope) }
+
+        val garageController = com.opensab.cluster.garage.GaragePromptController(
+            webhookClient = { _, _ -> com.opensab.domain.garage.GarageTriggerResult.Success(200) },
+            secretStore = com.opensab.domain.garage.InMemoryGarageSecretStore(),
+            cuePlayer = NoCuePlayer,
+        ).apply { attach(scope) }
 
         val manager = OrchestratorModule.provideBaseStateManager(
             screenProjector = projector,
@@ -143,9 +161,11 @@ class OrchestratorPageWiringTest {
             capabilities = VehicleCapabilitiesHolder(),
             activeIndicators = indicators,
             projectionMirror = ProjectionMirror(),
-            pageVoice = PageVoice({ "" }, MockSpeechSynthesizer(), sessionScope = scope, audioFocus = NoAudioFocus, verbosity = { VoiceVerbosity.STANDARD }, inCall = { false }),
+            pageVoice = PageVoice({ "" }, MockSpeechSynthesizer(), sessionScope = scope, audioFocus = NoAudioFocus, verbosity = { VoiceVerbosity.STANDARD }, inCall = flowOf(false)),
             cuePlayer = NoCuePlayer,
-            pageFactory = pageFactory
+            pageFactory = pageFactory,
+            crashInterruptSource = com.opensab.cluster.safety.CrashInterruptSource(crashController),
+            garageInterruptSource = com.opensab.cluster.garage.GarageInterruptSource(garageController),
         )
 
         init {
@@ -426,5 +446,48 @@ class OrchestratorPageWiringTest {
         assertEquals("Phone", callFrame.headerText)
         assertEquals("Ana", callFrame.contentTextLine1)
         assertEquals("Ringing", callFrame.contentTextLine2)
+    }
+
+    /**
+     * Guards the exact interrupt priority wired by [OrchestratorModule.provideBaseStateManager]:
+     * Crash > Call > Message > Garage, and dismissing each claimant cleanly reveals the next.
+     */
+    @Test
+    fun orchestratorWiresCrashAboveCallAboveMessageAboveGarage() = testScope.runTest {
+        val harness = Harness(backgroundScope)
+        harness.input.enterMode(DashboardMode.SAB_MODE)
+        val garageAction = com.opensab.domain.garage.GarageAction(
+            id = "g1",
+            name = "Home",
+            url = "https://ha.local/webhook/open",
+        )
+
+        harness.garageController.present(garageAction)
+        assertTrue(harness.manager.stack.peek() is com.opensab.cluster.garage.GaragePromptPageProvider)
+
+        harness.message.setMessage(MessageInfo(sender = "Elena", body = "Are you far?"))
+        assertTrue(harness.manager.stack.peek() is MessagePromptPageProvider)
+
+        harness.callDriver.post(callerName = "Ana", callerNumber = "+34600000000")
+        assertTrue(harness.manager.stack.peek() is CallPageProvider)
+
+        harness.crashController.startCountdown(isSimulation = true)
+        assertTrue(harness.manager.stack.peek() is com.opensab.cluster.safety.CrashCountdownPageProvider)
+
+        // Cancel crash -> call resurfaces.
+        harness.input.press(FunctionId.SELECT)
+        assertTrue(harness.manager.stack.peek() is CallPageProvider)
+
+        // End call -> message resurfaces.
+        harness.callDriver.remove()
+        assertTrue(harness.manager.stack.peek() is MessagePromptPageProvider)
+
+        // Dismiss message -> garage resurfaces.
+        harness.input.press(FunctionId.BACK)
+        assertTrue(harness.manager.stack.peek() is com.opensab.cluster.garage.GaragePromptPageProvider)
+
+        // Dismiss garage -> root carousel returns.
+        harness.input.press(FunctionId.BACK)
+        assertTrue(harness.manager.stack.peek() is com.opensab.cluster.rootmenu.RootMenuPageProvider)
     }
 }

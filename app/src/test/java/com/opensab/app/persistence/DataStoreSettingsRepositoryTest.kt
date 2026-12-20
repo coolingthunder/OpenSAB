@@ -104,6 +104,23 @@ class DataStoreSettingsRepositoryTest {
         assertFalse(settings.autoConnect)
     }
 
+    /** A newer app may write a layer this one does not know: that field falls back, the rest stay. */
+    @Test
+    fun anUnknownMapLayerFallsBackWithoutResettingTheOtherSettings() = runBlocking {
+        val store = FakePreferencesDataStore()
+        store.updateData { preferences ->
+            preferences.toMutablePreferences().apply {
+                set(stringPreferencesKey("app_settings_v1"), """{"autoConnect":false,"rides":{"streetMap":false,"mapLayer":"HYBRID"}}""")
+            }
+        }
+
+        val settings = DataStoreSettingsRepository(store).getSettings()
+
+        assertFalse(settings.autoConnect)
+        assertFalse(settings.rides.streetMap)
+        assertEquals(com.opensab.domain.settings.RideMapLayer.STREETS, settings.rides.mapLayer)
+    }
+
     @Test
     fun aVerboseLoggingChoiceSurvivesARoundTrip() = runBlocking {
         val repository = DataStoreSettingsRepository(FakePreferencesDataStore())

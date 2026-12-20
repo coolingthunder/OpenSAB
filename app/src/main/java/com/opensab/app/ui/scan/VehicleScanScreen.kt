@@ -29,11 +29,14 @@ import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,13 +49,17 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.opensab.app.R
 import com.opensab.app.theme.OpenSABTheme
+import com.opensab.app.ui.common.OpenSabShapes
 import com.opensab.app.ui.common.icon
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VehicleScanScreen(
     state: VehicleScanUiState,
     onIntent: (VehicleScanUiIntent) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Self-updater banner, shown only when an update is actionable and not connected to the bike. */
+    updateBanner: @Composable () -> Unit = {},
 ) {
     // The rider grants it on the permissions screen or in Android's settings, so coming back to
     // the foreground is the one reliable moment to read it again.
@@ -60,69 +67,44 @@ fun VehicleScanScreen(
         onIntent(VehicleScanUiIntent.RefreshPermissions)
     }
 
-    // Everything above the list keeps clear of the system bars, and the list does not: the cards
-    // scroll under the navigation bar, and the bottom inset is spent on the list's contentPadding
-    // so the last card comes to rest above the bar rather than behind it.
-    val bottomInset = WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding()
-
-    Surface(
+    Scaffold(
         modifier = modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background
-    ) {
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        text = stringResource(R.string.tab_bike),
+                        fontWeight = FontWeight.Bold,
+                    )
+                },
+                actions = {
+                    if (state.isScanning) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.padding(end = 16.dp).size(22.dp),
+                            strokeWidth = 2.5.dp,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                ),
+            )
+        },
+        contentWindowInsets = WindowInsets.safeDrawing,
+    ) { paddingValues ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(
-                    WindowInsets.safeDrawing.only(
-                        WindowInsetsSides.Horizontal + WindowInsetsSides.Top
-                    )
-                )
-                .padding(horizontal = 20.dp)
-                .padding(top = 20.dp)
+                .padding(top = paddingValues.calculateTopPadding())
+                .padding(horizontal = 16.dp)
         ) {
-            // Header
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text(
-                        text = stringResource(R.string.app_name),
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        text = stringResource(R.string.scan_subtitle),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+            updateBanner()
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (state.isScanning) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(24.dp),
-                            strokeWidth = 3.dp,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                    }
-                    IconButton(onClick = { onIntent(VehicleScanUiIntent.OpenSettings) }) {
-                        Icon(
-                            imageVector = Icons.Default.Settings,
-                            contentDescription = stringResource(R.string.cd_settings),
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-            }
-
-            // Error Banner
             val error = state.error
             if (error != null) {
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 ErrorBanner(
                     message = error.resolved(),
                     onDismiss = { onIntent(VehicleScanUiIntent.DismissError) }
@@ -132,21 +114,21 @@ fun VehicleScanScreen(
             // Missing the Bluetooth permission is not an error that happened: it is a state the
             // rider can leave, so it is said with a way out and not with a red banner.
             if (!state.blePermissionsGranted) {
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 PermissionsBanner(
                     onGrant = { onIntent(VehicleScanUiIntent.OpenPermissions) }
                 )
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             // Scan Action Button. Disabled without the permission rather than throwing to paint an
             // error: the banner above already says what is missing.
             Button(
                 onClick = { onIntent(state.scanToggleIntent()) },
                 enabled = state.blePermissionsGranted,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp)
+                modifier = Modifier.fillMaxWidth().height(50.dp),
+                shape = OpenSabShapes.Control,
             ) {
                 Icon(
                     imageVector = if (state.isScanning) Icons.AutoMirrored.Filled.BluetoothSearching else Icons.Default.Bluetooth,
@@ -156,14 +138,13 @@ fun VehicleScanScreen(
                 Text(if (state.isScanning) stringResource(R.string.scan_button_stop) else stringResource(R.string.scan_button_start))
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(20.dp))
 
             LazyColumn(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(bottom = 16.dp + bottomInset)
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(bottom = 16.dp + paddingValues.calculateBottomPadding())
             ) {
-                // Known Vehicles Section
                 if (state.knownVehicles.isNotEmpty()) {
                     item {
                         Text(
@@ -193,7 +174,6 @@ fun VehicleScanScreen(
                     }
                 }
 
-                // Nearby Devices Section
                 item {
                     Text(
                         text = stringResource(R.string.scan_nearby_devices, state.scannedDevices.size),

@@ -1,9 +1,17 @@
 package com.opensab.app.ui.settings
 
 import androidx.annotation.StringRes
+import com.opensab.app.source.ai.ModelDownloadState
+import com.opensab.cluster.safety.CrashAlertState
+import com.opensab.domain.ai.AiModelCatalog
+import com.opensab.domain.ai.AiModelCatalogEntry
+import com.opensab.domain.ai.AiModelState
+import com.opensab.domain.ai.DeviceAiHardware
+import com.opensab.domain.garage.GarageAction
 import com.opensab.domain.music.MediaAppInfo
 import com.opensab.domain.music.MediaLibraryNode
 import com.opensab.domain.settings.AppSettings
+import com.opensab.domain.update.AppUpdateState
 import com.opensab.sab.session.vehicle.KnownVehicle
 
 /** Both numbers exclude the `UNSUPPORTED` rows: this phone cannot grant them at all. */
@@ -22,8 +30,20 @@ data class MediaLibraryPickerState(
     val stack: List<MediaLibraryCrumb> = emptyList()
 )
 
-/** Null hides the whole «Session log» section: a release build records nothing to show. */
-data class JournalSettingsUi(val usedBytes: Long, val limitMb: Int, val overLimit: Boolean)
+/** State of the «Session log» section in Settings. */
+data class JournalSettingsUi(
+    val usedBytes: Long,
+    val limitMb: Int,
+    val overLimit: Boolean,
+    val enabled: Boolean = true,
+)
+
+/** Result of the on-device model self-test triggered from Settings. */
+sealed interface AiModelTestStatus {
+    data object Running : AiModelTestStatus
+    data class Passed(val latencyMs: Long) : AiModelTestStatus
+    data object Failed : AiModelTestStatus
+}
 
 data class SettingsUiState(
     val settings: AppSettings = AppSettings(),
@@ -44,7 +64,19 @@ data class SettingsUiState(
      * (Spotify answers the bind and then returns no root). Not persisted: a refusal can also be a
      * player whose session died.
      */
-    val libraryUnavailableFor: String? = null
+    val libraryUnavailableFor: String? = null,
+    val aiModelState: AiModelState = AiModelState.NotInstalled,
+    val aiDeviceHardware: DeviceAiHardware? = null,
+    val aiDownloadState: ModelDownloadState = ModelDownloadState.Idle,
+    val aiModelTestStatus: AiModelTestStatus? = null,
+    val aiLatestModel: AiModelCatalogEntry = AiModelCatalog.ASSIST_MODEL,
+    val aiInstalledCatalogId: String? = null,
+    val aiInstalledDisplayName: String? = null,
+    val aiInstalledSizeBytes: Long? = null,
+    val crashAlertState: CrashAlertState = CrashAlertState.Idle,
+    val garageTestingActionId: String? = null,
+    val appUpdateState: AppUpdateState = AppUpdateState.Idle,
+    val appVersionTag: String = "",
 )
 
 sealed interface SettingsUiIntent {
@@ -67,16 +99,34 @@ sealed interface SettingsUiIntent {
     data object RefreshPermissions : SettingsUiIntent
     data object OpenPermissions : SettingsUiIntent
     data object OpenRootMenu : SettingsUiIntent
+    data object OpenRideLog : SettingsUiIntent
     data object NavigateBack : SettingsUiIntent
 
     data class SetSessionLogLimit(val mb: Int) : SettingsUiIntent
+    data class SetSessionJournalEnabled(val enabled: Boolean) : SettingsUiIntent
     data object OpenSessions : SettingsUiIntent
+    data object DeleteAiModel : SettingsUiIntent
+    data object DownloadAiModel : SettingsUiIntent
+    data object CancelAiModelDownload : SettingsUiIntent
+    data object TestAiModel : SettingsUiIntent
+
+    data object SimulateCrashAlert : SettingsUiIntent
+    data object CancelSimulatedCrashAlert : SettingsUiIntent
+    data object CancelCrashAlert : SettingsUiIntent
+
+    data class SaveGarageAction(val action: GarageAction, val bearerToken: String?) : SettingsUiIntent {
+        override fun toString(): String =
+            "SaveGarageAction(action=$action, bearerToken=${if (bearerToken == null) "null" else "<redacted>"})"
+    }
+    data class DeleteGarageAction(val actionId: String) : SettingsUiIntent
+    data class TestGarageAction(val action: GarageAction) : SettingsUiIntent
 }
 
 sealed interface SettingsUiEvent {
     data class ShowToast(@StringRes val messageResId: Int) : SettingsUiEvent
     data object NavigateToPermissions : SettingsUiEvent
     data object NavigateToRootMenu : SettingsUiEvent
+    data object NavigateToRideLog : SettingsUiEvent
     data object NavigateBack : SettingsUiEvent
     data object NavigateToSessions : SettingsUiEvent
 }

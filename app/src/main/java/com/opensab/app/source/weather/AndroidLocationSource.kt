@@ -69,7 +69,44 @@ class AndroidLocationSource(
         return GeoPosition(
             latitude = location.latitude,
             longitude = location.longitude,
-            locality = localityOf(location)
+            locality = localityOf(location),
+            timestampMillis = location.time.takeIf { it > 0L },
+        )
+    }
+
+    override suspend fun currentFreshPosition(maxAgeMillis: Long): GeoPosition? {
+        if (!hasCoarseLocationPermission()) {
+            Log.d("No coarse location permission, fresh position unavailable")
+            return null
+        }
+
+        val manager = appContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        if (manager == null) {
+            Log.w("No LocationManager on this device")
+            return null
+        }
+
+        val lastKnown = lastKnownLocation(manager)
+        if (lastKnown != null && isWithinMaxAge(lastKnown.time, System.currentTimeMillis(), maxAgeMillis)) {
+            return GeoPosition(
+                latitude = lastKnown.latitude,
+                longitude = lastKnown.longitude,
+                locality = null,
+                timestampMillis = lastKnown.time,
+            )
+        }
+
+        val active = currentLocation(manager) ?: return null
+        if (!isWithinMaxAge(active.time, System.currentTimeMillis(), maxAgeMillis)) {
+            Log.d("Active location fix exceeded max age (%d ms); discarding", maxAgeMillis)
+            return null
+        }
+
+        return GeoPosition(
+            latitude = active.latitude,
+            longitude = active.longitude,
+            locality = null,
+            timestampMillis = active.time,
         )
     }
 
@@ -165,5 +202,19 @@ class AndroidLocationSource(
         }.onFailure { cause ->
             Log.d(cause, "Reverse geocoding failed, the page keeps its second line empty")
         }.getOrNull()
+    }
+
+    companion object {
+        internal const val MAX_FUTURE_SKEW_MILLIS = 60_000L
+
+        internal fun isWithinMaxAge(
+            fixTimeMillis: Long,
+            nowMillis: Long,
+            maxAgeMillis: Long,
+        ): Boolean {
+            if (fixTimeMillis <= 0L || maxAgeMillis < 0L) return false
+            val ageMillis = nowMillis - fixTimeMillis
+            return ageMillis <= maxAgeMillis && ageMillis >= -MAX_FUTURE_SKEW_MILLIS
+        }
     }
 }

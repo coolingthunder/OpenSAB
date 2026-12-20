@@ -65,39 +65,41 @@ class SabModeRetry(
         scope: CoroutineScope,
         fallbacks: SabModeFallbacks,
         request: suspend () -> Unit,
+        hasGranted: () -> Boolean = { false },
         assumeGranted: () -> Unit
     ): Job {
         val huModeSeen = Channel<Unit>(Channel.CONFLATED)
-        val granted = AtomicBoolean(false)
-        // Subscribed before the opening request is written: the BTU's HU_MODE lands while that
-        // request is still waiting for its Receipt.
-        val listener = if (fallbacks.rerequestOnHuMode) {
-            scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                modeNotifications.collect { notified ->
-                    when (notified) {
-                        DashboardMode.SAB_MODE -> granted.set(true)
-                        DashboardMode.HU_MODE -> if (!granted.get()) huModeSeen.trySend(Unit)
+        val granted = AtomicBoolean(hasGranted() || mode.value == DashboardMode.SAB_MODE)
+        val listener = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            modeNotifications.collect { notified ->
+                when (notified) {
+                    DashboardMode.SAB_MODE -> granted.set(true)
+                    DashboardMode.HU_MODE -> if (fallbacks.rerequestOnHuMode && !granted.get()) {
+                        huModeSeen.trySend(Unit)
                     }
                 }
             }
-        } else {
-            null
         }
 
-        request()
+        try {
+            request()
+        } catch (failure: Throwable) {
+            listener.cancel()
+            throw failure
+        }
 
         return scope.launch {
             try {
                 val outcome = awaitGrantOrTimeout(mode, huModeSeen, granted, request)
-                if (outcome == Outcome.TIMED_OUT) {
+                if (outcome == Outcome.TIMED_OUT && !hasGranted()) {
                     Log.w("No 0x09 %d ms after REQUEST_SAB_MODE: requesting SAB_MODE once more", timeout.inWholeMilliseconds)
                     request()
-                    if (fallbacks.projectWithoutGrant) {
+                    if (fallbacks.projectWithoutGrant && !granted.get() && !hasGranted()) {
                         assumeGranted()
                     }
                 }
             } finally {
-                listener?.cancel()
+                listener.cancel()
             }
         }
     }

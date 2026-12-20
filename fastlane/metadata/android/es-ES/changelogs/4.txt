@@ -1,0 +1,5 @@
+- Diario de rutas local con mapas, desnivel, curvas, inclinación, zonas privadas y GPX/GeoJSON/CSV.
+- IA local opcional para resumir mensajes, respuestas rápidas contextuales y crónicas de ruta.
+- Detección de caídas (eCall) con cuenta atrás SOS y webhooks de garaje por proximidad.
+- Actualizador integrado para descargar, verificar e instalar releases oficiales en la app.
+- Nuevos Ajustes, pausa de música al desconectar, diario de sesiones y mejoras de GPS y llamadas.

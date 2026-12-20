@@ -2,7 +2,6 @@ package com.opensab.app.ui.settings
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bluetooth
-import androidx.compose.material.icons.filled.Key
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -19,7 +18,6 @@ import com.opensab.domain.settings.Tunable
 internal fun ConnectivitySection(
     settings: AppSettings,
     onIntent: (SettingsUiIntent) -> Unit,
-    onResetKeys: () -> Unit,
     onEditTunable: (Tunable) -> Unit
 ) {
     SettingsCategory(
@@ -43,12 +41,6 @@ internal fun ConnectivitySection(
             }
         )
         SettingsTunableItem(Tunable.SAB_MODE_WAIT, settings, onEditTunable)
-        SettingsActionItem(
-            title = stringResource(R.string.settings_reset_keys_title),
-            subtitle = stringResource(R.string.settings_reset_keys_desc),
-            icon = Icons.Default.Key,
-            onClick = onResetKeys
-        )
     }
 }
 
@@ -67,7 +59,10 @@ internal fun ResetSessionKeysDialog(
                     onIntent(SettingsUiIntent.ResetSessionKeys)
                     onDismiss()
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError,
+                )
             ) {
                 Text(stringResource(R.string.dialog_action_reset_keys))
             }

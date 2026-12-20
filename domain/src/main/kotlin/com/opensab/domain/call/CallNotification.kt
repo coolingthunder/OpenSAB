@@ -27,9 +27,9 @@ data class CallNotification(
  * once the call is up.
  */
 interface CallCommands {
-    fun answer()
-    fun reject()
-    fun disconnect()
+    fun answer(): Boolean
+    fun reject(): Boolean
+    fun disconnect(): Boolean
 }
 
 sealed interface CallNotificationEvent {

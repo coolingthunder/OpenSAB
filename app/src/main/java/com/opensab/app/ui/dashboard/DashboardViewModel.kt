@@ -9,6 +9,7 @@ import com.opensab.app.ui.permissions.PermissionStatus
 import com.opensab.app.ui.permissions.PermissionStatusReader
 import com.opensab.cluster.ClusterHandoverCoordinator
 import com.opensab.cluster.mirror.ProjectionMirror
+import com.opensab.cluster.mirror.MirrorState
 import com.opensab.domain.music.MusicManager
 import com.opensab.sab.session.SabSessionState
 import com.opensab.sab.session.SabSessions
@@ -27,7 +28,7 @@ class DashboardViewModel @Inject constructor(
     private val sabSessions: SabSessions,
     /** The single door into a session: this screen never disconnects one itself. */
     private val sessionLauncher: SessionLauncher,
-    projectionMirror: ProjectionMirror,
+    private val projectionMirror: ProjectionMirror,
     private val inputDispatcher: InputDispatcher,
     private val permissionEntries: List<PermissionEntry>,
     private val permissionStatusReader: PermissionStatusReader
@@ -83,14 +84,13 @@ class DashboardViewModel @Inject constructor(
                 Timber.i("Disconnect intent received on DashboardViewModel")
                 sessionLauncher.stop(SessionOrigin.DASHBOARD)
             }
-            is DashboardUiIntent.OpenSettings -> {
-                sendEvent(DashboardUiEvent.NavigateToSettings)
-            }
             is DashboardUiIntent.MirrorAction -> {
                 // The zones are already disabled outside SAB_MODE, so a refusal here means the two
                 // states crossed. Logged and dropped: taking the dashboard down over a press that
                 // simply arrived too late would be the worse failure.
-                inputDispatcher.injectMirrorPress(intent.functionId).onFailure { error ->
+                val current = projectionMirror.state.value as? MirrorState.Projecting ?: return
+                if (current.renderToken != intent.renderToken) return
+                inputDispatcher.injectMirrorPress(intent.functionId, intent.renderToken).onFailure { error ->
                     Timber.w(error, "Mirror press %s was refused", intent.functionId)
                 }
             }

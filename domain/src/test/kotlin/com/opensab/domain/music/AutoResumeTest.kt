@@ -22,4 +22,18 @@ class AutoResumeTest {
     @Test
     fun staysQuietWhenMusicIsAlreadyPlaying() =
         assertFalse(shouldAutoResume(true, "com.spotify.music", PlaybackStatus.PLAYING))
+
+    @Test
+    fun pausesWhenOnAndPlaying() =
+        assertTrue(shouldAutoPause(true, PlaybackStatus.PLAYING))
+
+    @Test
+    fun doesNotPauseWhenOff() =
+        assertFalse(shouldAutoPause(false, PlaybackStatus.PLAYING))
+
+    @Test
+    fun doesNotPauseWhenNotPlaying() {
+        assertFalse(shouldAutoPause(true, PlaybackStatus.PAUSED))
+        assertFalse(shouldAutoPause(true, PlaybackStatus.NONE))
+    }
 }

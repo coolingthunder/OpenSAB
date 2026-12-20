@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -31,8 +30,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.opensab.app.R
+import com.opensab.app.ui.common.OpenSabCard
+import com.opensab.app.ui.common.signalGreen
 import com.opensab.sab.session.ble.ScannedDevice
 
 @Composable
@@ -45,14 +47,9 @@ internal fun DeviceCard(
     onCancel: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .clickable(enabled = isEnabled, onClick = onConnect),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant
-        )
+    OpenSabCard(
+        modifier = modifier,
+        onClick = if (isEnabled) onConnect else null,
     ) {
         Row(
             modifier = Modifier
@@ -62,6 +59,9 @@ internal fun DeviceCard(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
@@ -86,7 +86,9 @@ internal fun DeviceCard(
                     Text(
                         text = device.name.ifBlank { stringResource(R.string.device_unknown_motorcycle) },
                         style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         // Pairing runs before the GATT connection and the stack can hold the
@@ -124,7 +126,7 @@ internal fun DeviceCard(
                 Icon(
                     imageVector = Icons.Default.CheckCircle,
                     contentDescription = stringResource(R.string.cd_sab_compatible),
-                    tint = Color(0xFF4CAF50)
+                    tint = MaterialTheme.colorScheme.signalGreen
                 )
             }
         }

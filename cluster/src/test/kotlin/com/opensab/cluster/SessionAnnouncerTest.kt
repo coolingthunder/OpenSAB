@@ -252,4 +252,18 @@ class SessionAnnouncerTest {
         }
         return session
     }
+
+
+    @Test
+    fun cueSessionCloseInvalidatesPendingLinkUp() = runTest {
+        val player = MockCuePlayer()
+        val announcer = CueSessionAnnouncer(player, FakeHeadsetPresence(connected = true), CueSessionAnnouncer.LINK_SETTLE)
+        val session = createSession(backgroundScope.coroutineContext, isConnected = true)
+        announcer.announceOpened(session)
+        runCurrent()
+        announcer.announceClosing(session)
+        advanceTimeBy(4000)
+        runCurrent()
+        assertEquals(emptyList<Cue>(), player.played)
+    }
 }

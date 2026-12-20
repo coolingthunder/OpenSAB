@@ -3,7 +3,6 @@ package com.opensab.cluster.call
 import com.opensab.cluster.CuingPage
 import com.opensab.cluster.LiveScreenPresets
 import com.opensab.cluster.NavigationAction
-import com.opensab.cluster.PageProvider
 import com.opensab.cluster.ResumeBehavior
 import com.opensab.cluster.SpeakingPage
 import com.opensab.cluster.WorkingPage
@@ -51,6 +50,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -69,10 +69,9 @@ import kotlin.time.Duration.Companion.seconds
  * Input Mapping, per face:
  * - MENU -> `Reset` on all seven
  * - BACK -> cancel while listening; on the confirmation, listen again (voice) or leave (favourites);
- *   listen again from the three dead ends; retry the call from `NotPlaced`; nothing while placing
+ *   listen again from the three dead ends; retry the call from `NotPlaced`; leave while placing
  * - SELECT -> place the call of the target under the cursor, and nothing anywhere else
- * - PREVIOUS / NEXT -> the cursor on the confirmation and the volume on the other six, with
- *   VOLUME_UP / VOLUME_DOWN as the second naming of the same control throughout
+ * - PREVIOUS / NEXT -> move the cursor on confirmation, otherwise adjust volume except PREVIOUS while placing
  * - VOLUME_MUTE -> Mute, on all seven
  */
 class CallDialPageProvider(
@@ -80,11 +79,6 @@ class CallDialPageProvider(
     private val recognizer: SpeechRecognizer,
     private val directory: ContactDirectory,
     private val dialer: CallDialer,
-    /**
-     * The live call page of the session — one instance, shared with the interrupt stack, because
-     * that identity is what holds `RINGING -> ACTIVE` together.
-     */
-    private val livePageFactory: () -> PageProvider,
     /** No default: one would be a page painting English because the graph forgot. */
     private val copy: ClusterTextResolver,
     private val volumeSource: VolumeSource?,
@@ -179,7 +173,7 @@ class CallDialPageProvider(
         when (face) {
             DialState.Listening -> listenOnce()
 
-            is DialState.Placing -> place(face.target, outcome)
+            is DialState.Placing -> place(face, outcome)
 
             // The four faces the rider moves with a key. There is nothing for the work to do but
             // wait for the next state, which `collectLatest` does by suspending here.
@@ -228,21 +222,26 @@ class CallDialPageProvider(
         }
     }
 
-    private suspend fun place(target: CallTarget, outcome: CompletableDeferred<NavigationAction>) {
+    private val pendingPlacement = AtomicReference<DialState.Placing?>()
+
+    private fun confirm(target: CallTarget) {
+        val intent = DialState.Placing(target)
+        pendingPlacement.set(intent)
+        _state.value = intent
+    }
+
+    private suspend fun place(intent: DialState.Placing, outcome: CompletableDeferred<NavigationAction>) {
+        if (!pendingPlacement.compareAndSet(intent, null)) {
+            outcome.complete(NavigationAction.Pop)
+            return
+        }
+        val target = intent.target
         if (dialer.place(target.number)) {
-            // Before the Replace, so the tone belongs to this page and not to the one arriving.
             _cues.tryEmit(Cue.SUCCESS)
-            // The dialler reports the call about a second after the intent; until then the live
-            // page has no call and would paint "No calls", so this page keeps saying "Calling...".
-            val live = withTimeoutOrNull(CALL_SHOWS_UP_TIMEOUT) {
+            withTimeoutOrNull(CALL_SHOWS_UP_TIMEOUT) {
                 activeCall.first { it?.status == CallStatus.RINGING || it?.status == CallStatus.ACTIVE }
             }
-            if (live == null) {
-                Log.d("The call is away but the dialler has not reported it, handing over anyway")
-            } else {
-                Log.d("The call is live, handing the screen to the live call page")
-            }
-            outcome.complete(NavigationAction.Replace(livePageFactory()))
+            outcome.complete(NavigationAction.Pop)
         } else {
             _cues.tryEmit(Cue.FAILURE)
             _state.value = DialState.NotPlaced(target)
@@ -341,14 +340,7 @@ class CallDialPageProvider(
         )
     )
 
-    /**
-     * The two vertical keys: the cursor on the confirmation, the volume on the other six.
-     *
-     * The aliases move with them. While the list is up, `VOLUME_UP` is the same physical control as
-     * `PREVIOUS` and it raises nothing — a face painting a cursor with those two must not also be
-     * lending them to the volume, and a face answering only one of the two names would work on one
-     * handlebar and not on the next.
-     */
+    /** PREVIOUS leaves a pending placement, while the dedicated volume key still raises volume. */
     private fun verticalActions(): List<MirrorAction> =
         if (_state.value is DialState.Confirming) {
             listOf(
@@ -369,9 +361,9 @@ class CallDialPageProvider(
             listOf(
                 MirrorAction(
                     token = MirrorActionToken.VOLUME_UP,
-                    functionId = FunctionId.PREVIOUS,
+                    functionId = if (_state.value is DialState.Placing) FunctionId.VOLUME_UP else FunctionId.PREVIOUS,
                     slot = MirrorSlot.UP,
-                    aliases = setOf(FunctionId.VOLUME_UP)
+                    aliases = if (_state.value is DialState.Placing) emptySet() else setOf(FunctionId.VOLUME_UP)
                 ),
                 MirrorAction(
                     token = MirrorActionToken.VOLUME_DOWN,
@@ -410,9 +402,9 @@ class CallDialPageProvider(
             MirrorAction(MirrorActionToken.RETRY_CALL, FunctionId.BACK, MirrorSlot.LEFT)
         )
 
-        // A call on its way answers no key of its own, so it declares none: a zone standing for
-        // nothing is worse than a zone that is not there.
-        is DialState.Placing -> emptyList()
+        is DialState.Placing -> listOf(
+            MirrorAction(MirrorActionToken.GO_BACK, FunctionId.BACK, MirrorSlot.LEFT, aliases = setOf(FunctionId.PREVIOUS))
+        )
     }
 
     override fun onInput(functionId: FunctionId): NavigationAction = when (functionId) {
@@ -422,7 +414,8 @@ class CallDialPageProvider(
 
         FunctionId.SELECT -> onSelect()
 
-        FunctionId.PREVIOUS, FunctionId.VOLUME_UP -> moveOrRaise(-1)
+        FunctionId.PREVIOUS -> if (_state.value is DialState.Placing) NavigationAction.Pop else moveOrRaise(-1)
+        FunctionId.VOLUME_UP -> moveOrRaise(-1)
 
         FunctionId.NEXT, FunctionId.VOLUME_DOWN -> moveOrRaise(+1)
 
@@ -486,11 +479,11 @@ class CallDialPageProvider(
         }
 
         is DialState.NotPlaced -> {
-            _state.value = DialState.Placing(face.target)
+            confirm(face.target)
             NavigationAction.None
         }
 
-        is DialState.Placing -> NavigationAction.None
+        is DialState.Placing -> NavigationAction.Pop
     }
 
     /**
@@ -503,7 +496,7 @@ class CallDialPageProvider(
     private fun onSelect(): NavigationAction {
         val face = _state.value
         if (face is DialState.Confirming) {
-            face.targets.getOrNull(face.index)?.let { _state.value = DialState.Placing(it) }
+            face.targets.getOrNull(face.index)?.let { confirm(it) }
         }
         return NavigationAction.None
     }

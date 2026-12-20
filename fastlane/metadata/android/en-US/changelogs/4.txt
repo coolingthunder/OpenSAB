@@ -1,0 +1,5 @@
+- Ride log with maps, elevation, curves, lean angle, privacy zones and GPX/GeoJSON/CSV export.
+- Optional on-device AI for message summaries, quick replies and ride notes.
+- Optional crash detection (eCall) with SOS countdown and garage proximity webhooks.
+- Built-in updater to download, verify and install official releases in-app.
+- Redesigned Settings, auto-pause music on disconnect, session journal and GPS/call reliability fixes.

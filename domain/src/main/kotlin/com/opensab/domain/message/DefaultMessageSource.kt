@@ -56,10 +56,12 @@ class DefaultMessageSource(
      * the app. The dedup below decides whether the rider is shown a new message; it does not decide
      * which handle is live.
      *
-     * Safe as a plain `var`: everything that writes it runs in [busJob], which is one collector on
-     * one scope.
+     * The bus publishes the key and command together so a sender can never mix two posts.
      */
-    private var reply: MessageReplyCommands? = null
+    private data class ReplyTarget(val key: String, val commands: MessageReplyCommands)
+
+    @Volatile
+    private var target: ReplyTarget? = null
 
     override fun start(scope: CoroutineScope) {
         if (this.scope != null) {
@@ -86,10 +88,10 @@ class DefaultMessageSource(
         scope = null
     }
 
-    override suspend fun reply(text: String): Boolean {
-        val commands = reply
+    override suspend fun reply(expectedKey: String?, text: String): Boolean {
+        val commands = target?.takeIf { it.key == expectedKey }?.commands
         if (commands == null) {
-            Log.w("Asked to reply with no live notification to reply through")
+            Log.w("No matching live notification for this reply")
             return false
         }
         return commands.reply(text)
@@ -114,17 +116,20 @@ class DefaultMessageSource(
         // handle, and the one it replaces may already be dead — the button on the page he has been
         // looking at all along has to keep working. Only the shown thread's, though: the handle of
         // another thread would send the reply to the wrong person.
-        if (key == lastKey) setReply(reply)
+        if (key == lastKey) setReply(reply?.let { ReplyTarget(key, it) })
 
         if (lastSeen[key] == version) {
-            Log.d("Ignoring a repost of %s", key)
+            Log.d("Ignoring message repost key=[redacted]")
             return
         }
 
-        Log.d("Message from %s on %s", message.sender, message.appName)
+        Log.d(
+            "Message posted package=%s bodyChars=%d canReply=%s key=[redacted]",
+            notification.packageName, message.body.length, reply != null
+        )
         lastSeen[key] = version
         lastKey = key
-        setReply(reply)
+        setReply(reply?.let { ReplyTarget(key, it) })
         _currentMessage.value = message
         _claimingScreen.value = true
     }
@@ -132,7 +137,7 @@ class DefaultMessageSource(
     private fun onRemoved(key: String) {
         lastSeen.remove(key)
         if (key != lastKey) return
-        Log.d("Message thread %s retired on the phone", key)
+        Log.d("Message retired key=[redacted]")
         forget()
     }
 
@@ -144,8 +149,8 @@ class DefaultMessageSource(
         _claimingScreen.value = false
     }
 
-    private fun setReply(commands: MessageReplyCommands?) {
-        reply = commands
-        _canReply.value = commands != null
+    private fun setReply(updated: ReplyTarget?) {
+        target = updated
+        _canReply.value = updated != null
     }
 }

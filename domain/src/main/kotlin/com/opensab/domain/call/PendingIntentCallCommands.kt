@@ -39,13 +39,20 @@ class PendingIntentCallCommands<T : Any>(
 
     override fun disconnect() = fire(hangUpIntent, "disconnect") { fallback?.disconnect() }
 
-    private inline fun fire(intent: T?, name: String, onMissing: () -> Unit) {
+    private inline fun fire(intent: T?, name: String, onMissing: () -> Boolean?): Boolean {
         if (intent == null) {
             Log.w("No %s intent on the call notification, falling back", name)
-            onMissing()
-            return
+            return onMissing() ?: false
         }
         Log.i("Firing the notification's %s intent", name)
-        send(intent)
+        return try {
+            send(intent)
+            true
+        } catch (cancelled: java.util.concurrent.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            Log.w("Call notification command unavailable: %s", name)
+            false
+        }
     }
 }

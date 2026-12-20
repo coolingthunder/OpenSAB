@@ -6,6 +6,8 @@ import com.opensab.cluster.NavigationAction
 import com.opensab.cluster.PageProvider
 import com.opensab.cluster.ResumeBehavior
 import com.opensab.cluster.SpeakingPage
+import com.opensab.cluster.ai.MessageSummaryLookup
+import com.opensab.cluster.ai.NoOpMessageSummaryLookup
 import com.opensab.cluster.mirror.MIRROR_REQUEST_ID
 import com.opensab.cluster.mirror.MirrorAction
 import com.opensab.cluster.mirror.MirrorActionToken
@@ -55,17 +57,10 @@ class MessagePageProvider(
      */
     private val canReply: StateFlow<Boolean>,
     private val volumeSource: VolumeSource?,
-    /**
-     * The dictation page, resolved on the first press and kept.
-     *
-     * One instance per session for the reason the reading itself is one: a fresh page on every
-     * press would give one dictation a new identity each time, and the engine tells a remount from
-     * a redraw by identity.
-     */
-    replyPageFactory: () -> PageProvider = { error("no reply page wired") }
+    private val replyPageFactory: () -> PageProvider = { error("no reply page wired") },
+    private val summaryLookup: MessageSummaryLookup = NoOpMessageSummaryLookup
 ) : SpeakingPage {
 
-    private val replyPage: PageProvider by lazy(replyPageFactory)
 
     override val name: String = "MessagePage"
 
@@ -95,11 +90,13 @@ class MessagePageProvider(
         .filter { it != readOut && it.body.isNotEmpty() }
         .onEach { readOut = it }
         .map { message ->
+            val summary = summaryLookup.consumeSummaryOrCancel(message)
+            val spokenBody = summary ?: message.body
             listOf(
                 SpeechRequest(
-                    token = SpeechToken.MESSAGE_READ,
-                    args = listOf(SpeechArg.Text(message.body)),
-                    locale = voiceLocaleFor(message.body)
+                    token = if (summary != null) SpeechToken.MESSAGE_READ_SUMMARY else SpeechToken.MESSAGE_READ,
+                    args = listOf(SpeechArg.Text(spokenBody)),
+                    locale = voiceLocaleFor(spokenBody)
                 )
             )
         }
@@ -200,7 +197,7 @@ class MessagePageProvider(
         FunctionId.SELECT -> {
             if (canReplyNow()) {
                 Log.d("Opening the dictation for the message on screen")
-                NavigationAction.Next(replyPage)
+                NavigationAction.Next(replyPageFactory())
             } else {
                 NavigationAction.None
             }

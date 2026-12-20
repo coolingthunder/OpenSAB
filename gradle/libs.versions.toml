@@ -1,4 +1,8 @@
 [versions]
+maplibre = "13.8.0"
+litertlmAndroid = "0.20.1"
+# The client MapLibre already ships; pinned to its version, only to set the User-Agent.
+okhttp = "4.12.0"
 androidGradlePlugin = "9.3.3"
 androidxCore = "1.19.1"
 androidxLifecycle = "2.11.0"
@@ -25,6 +29,10 @@ androidxHilt = "1.4.0"
 kover = "0.9.11"
 
 [libraries]
+mockwebserver = { module = "com.squareup.okhttp3:mockwebserver", version.ref = "okhttp" }
+okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
+maplibre-android = { module = "org.maplibre.gl:android-sdk", version.ref = "maplibre" }
+litertlm-android = { module = "com.google.ai.edge.litertlm:litertlm-android", version.ref = "litertlmAndroid" }
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "androidxCore" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "androidxActivity" }
 androidx-core-splashscreen = { module = "androidx.core:core-splashscreen", version.ref = "androidxCoreSplashscreen" }

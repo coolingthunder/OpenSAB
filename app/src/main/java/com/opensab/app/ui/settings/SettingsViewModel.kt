@@ -4,12 +4,26 @@ import androidx.lifecycle.viewModelScope
 import com.opensab.app.R
 import com.opensab.app.logging.DebuggableBuild
 import com.opensab.app.logging.JournalUsageSource
+import com.opensab.app.source.ai.DeviceAiHardwareReader
+import com.opensab.app.source.ai.LocalModelDownloader
+import com.opensab.app.source.ai.LocalModelStore
 import com.opensab.app.source.music.FavoriteMediaRepository
 import com.opensab.app.source.music.MediaAppScanner
+import com.opensab.app.source.update.AppUpdateController
 import com.opensab.app.ui.base.BaseViewModel
 import com.opensab.app.ui.permissions.PermissionEntry
 import com.opensab.app.ui.permissions.PermissionStatus
 import com.opensab.app.ui.permissions.PermissionStatusReader
+import com.opensab.cluster.garage.GaragePromptController
+import com.opensab.cluster.safety.CrashAlertController
+import com.opensab.domain.ai.AiModelState
+import com.opensab.domain.ai.LocalAiEngine
+import com.opensab.domain.ai.ModelCatalogRepository
+import com.opensab.domain.garage.GarageAction
+import com.opensab.domain.garage.GarageSecretStore
+import com.opensab.domain.garage.GarageTriggerResult
+import com.opensab.domain.garage.GarageUrlOrigin
+import com.opensab.domain.garage.GarageWebhookClient
 import com.opensab.domain.music.MediaControllerAdapter
 import com.opensab.domain.music.MediaLibraryBrowser
 import com.opensab.domain.settings.SessionLogLimit
@@ -44,8 +58,23 @@ class SettingsViewModel @Inject constructor(
     @DebuggableBuild private val isDebuggable: Boolean,
     private val mediaControllerAdapter: MediaControllerAdapter?,
     private val libraryBrowser: MediaLibraryBrowser?,
-    private val sabSessions: SabSessions
-) : BaseViewModel<SettingsUiState, SettingsUiIntent, SettingsUiEvent>(SettingsUiState()) {
+    private val sabSessions: SabSessions,
+    private val localModelStore: LocalModelStore,
+    private val localAiEngine: LocalAiEngine,
+    private val deviceAiHardwareReader: DeviceAiHardwareReader,
+    private val localModelDownloader: LocalModelDownloader,
+    private val modelCatalogRepository: ModelCatalogRepository,
+    private val crashAlertController: CrashAlertController,
+    private val garageWebhookClient: GarageWebhookClient,
+    private val garageSecretStore: GarageSecretStore,
+    private val garagePromptController: GaragePromptController,
+    private val appUpdateController: AppUpdateController,
+) : BaseViewModel<SettingsUiState, SettingsUiIntent, SettingsUiEvent>(
+    SettingsUiState(
+        appUpdateState = appUpdateController.state.value,
+        appVersionTag = appUpdateController.installedVersion.tagName,
+    )
+) {
 
     init {
         // Nothing here drives navigation, so both streams idle while the screen is not observed.
@@ -66,32 +95,67 @@ class SettingsViewModel @Inject constructor(
             }
         }
 
-        // A release build never runs the journal, so `journal` stays null and the section hides.
-        if (isDebuggable) {
-            viewModelScope.launch {
-                combine(journalUsage.usage, settingsRepository.settingsFlow) { usage, appSettings ->
-                    // The journal's own limit can still read unbounded (no retain ran yet), so the
-                    // stored setting -- not `usage.overLimit` -- is what the rider judges the bar against.
-                    val limitMb = SessionLogLimit.normalize(appSettings.sessionLogLimitMb)
-                    JournalSettingsUi(
-                        usedBytes = usage.usedBytes,
-                        limitMb = limitMb,
-                        overLimit = usage.usedBytes > SessionLogLimit.bytes(limitMb)
+        viewModelScope.launch {
+            combine(journalUsage.usage, settingsRepository.settingsFlow) { usage, appSettings ->
+                // The journal's own limit can still read unbounded (no retain ran yet), so the
+                // stored setting -- not `usage.overLimit` -- is what the rider judges the bar against.
+                val limitMb = SessionLogLimit.normalize(appSettings.sessionLogLimitMb)
+                JournalSettingsUi(
+                    usedBytes = usage.usedBytes,
+                    limitMb = limitMb,
+                    overLimit = usage.usedBytes > SessionLogLimit.bytes(limitMb),
+                    enabled = appSettings.sessionJournalEnabled,
+                )
+            }.whileSubscribed().collect { journal ->
+                updateState { copy(journal = journal) }
+            }
+        }
+
+        viewModelScope.launch {
+            localAiEngine.modelState.whileSubscribed().collect { aiState ->
+                val installed = localModelStore.activeModelDescriptor()
+                updateState {
+                    copy(
+                        aiModelState = aiState,
+                        aiInstalledCatalogId = installed?.catalogId,
+                        aiInstalledDisplayName = installed?.displayName,
+                        aiInstalledSizeBytes = installed?.sizeBytes,
                     )
-                }.whileSubscribed().collect { journal ->
-                    updateState { copy(journal = journal) }
                 }
             }
         }
 
         refreshInstalledMediaApps()
         refreshPermissions()
+        updateState { copy(aiDeviceHardware = deviceAiHardwareReader.read()) }
+        refreshLatestAiModel()
+
+        viewModelScope.launch {
+            localModelDownloader.state.whileSubscribed().collect { dlState ->
+                updateState { copy(aiDownloadState = dlState) }
+            }
+        }
+
+        viewModelScope.launch {
+            crashAlertController.state.whileSubscribed().collect { alert ->
+                updateState { copy(crashAlertState = alert) }
+            }
+        }
+
+        viewModelScope.launch {
+            appUpdateController.state.whileSubscribed().collect { update ->
+                updateState { copy(appUpdateState = update) }
+            }
+        }
     }
 
     override suspend fun handleIntent(intent: SettingsUiIntent) {
         when (intent) {
             is SettingsUiIntent.UpdateSettings -> {
                 settingsRepository.updateSettings(intent.transform)
+                if (!settingsRepository.getSettings().garage.enabled) {
+                    garagePromptController.dismiss()
+                }
             }
             is SettingsUiIntent.SetFavoriteMediaPackage -> {
                 setFavoriteMediaPackage(intent.packageName)
@@ -109,7 +173,12 @@ class SettingsViewModel @Inject constructor(
             }
             is SettingsUiIntent.ResetSettingsToDefaults -> {
                 Timber.i("Resetting settings to default values")
+                garagePromptController.dismiss()
+                cancelActiveGarageTest()
+                val actionIds = settingsRepository.getSettings().garage.actions.map { it.id }
                 settingsRepository.resetToDefaults()
+                actionIds.forEach { garageSecretStore.removeAllForAction(it) }
+                garagePromptController.dismiss()
                 sendEvent(SettingsUiEvent.ShowToast(R.string.settings_toast_settings_reset))
             }
             is SettingsUiIntent.RefreshInstalledMediaApps -> {
@@ -125,9 +194,14 @@ class SettingsViewModel @Inject constructor(
             is SettingsUiIntent.CloseColdStartPicker -> closeColdStartPicker()
             is SettingsUiIntent.RefreshPermissions -> {
                 refreshPermissions()
+                updateState { copy(aiDeviceHardware = deviceAiHardwareReader.read()) }
+                refreshLatestAiModel()
             }
             is SettingsUiIntent.OpenPermissions -> {
                 sendEvent(SettingsUiEvent.NavigateToPermissions)
+            }
+            is SettingsUiIntent.OpenRideLog -> {
+                sendEvent(SettingsUiEvent.NavigateToRideLog)
             }
             is SettingsUiIntent.OpenRootMenu -> {
                 sendEvent(SettingsUiEvent.NavigateToRootMenu)
@@ -138,9 +212,194 @@ class SettingsViewModel @Inject constructor(
             is SettingsUiIntent.SetSessionLogLimit -> {
                 settingsRepository.updateSettings { it.copy(sessionLogLimitMb = intent.mb) }
             }
+            is SettingsUiIntent.SetSessionJournalEnabled -> {
+                settingsRepository.updateSettings { it.copy(sessionJournalEnabled = intent.enabled) }
+            }
             is SettingsUiIntent.OpenSessions -> {
                 sendEvent(SettingsUiEvent.NavigateToSessions)
             }
+            is SettingsUiIntent.DeleteAiModel -> {
+                downloadJob?.cancel()
+                downloadJob = null
+                localModelDownloader.cancel()
+                localAiEngine.requestUnload()
+                localModelStore.delete()
+                settingsRepository.updateSettings { it.copy(ai = it.ai.copy(enabled = false)) }
+                updateState { copy(aiDeviceHardware = deviceAiHardwareReader.read(), aiModelTestStatus = null) }
+            }
+            is SettingsUiIntent.DownloadAiModel -> {
+                startModelDownload(uiState.value.aiLatestModel)
+            }
+            is SettingsUiIntent.CancelAiModelDownload -> {
+                downloadJob?.cancel()
+                downloadJob = null
+                localModelDownloader.cancel()
+            }
+            is SettingsUiIntent.TestAiModel -> {
+                testAiModel()
+            }
+            is SettingsUiIntent.SimulateCrashAlert -> {
+                crashAlertController.startCountdown(isSimulation = true, overrideScope = viewModelScope)
+            }
+            is SettingsUiIntent.CancelSimulatedCrashAlert -> {
+                crashAlertController.cancel(simulationOnly = true)
+            }
+            is SettingsUiIntent.CancelCrashAlert -> {
+                crashAlertController.cancel(simulationOnly = false)
+            }
+            is SettingsUiIntent.SaveGarageAction -> {
+                saveGarageAction(intent.action, intent.bearerToken)
+            }
+            is SettingsUiIntent.DeleteGarageAction -> {
+                deleteGarageAction(intent.actionId)
+            }
+            is SettingsUiIntent.TestGarageAction -> {
+                testGarageAction(intent.action)
+            }
+        }
+    }
+
+    private var downloadJob: Job? = null
+    private var manifestJob: Job? = null
+    private var garageTestJob: Job? = null
+    private var garageTestRunId: Long = 0L
+
+    private fun refreshLatestAiModel() {
+        manifestJob?.cancel()
+        manifestJob = viewModelScope.launch {
+            val latest = modelCatalogRepository.resolveLatest()
+            updateState { copy(aiLatestModel = latest) }
+        }
+    }
+
+    private fun startModelDownload(entry: com.opensab.domain.ai.AiModelCatalogEntry) {
+        downloadJob?.cancel()
+        downloadJob = viewModelScope.launch {
+            localAiEngine.requestUnload()
+            updateState { copy(aiModelTestStatus = null) }
+            val result = localModelDownloader.download(entry)
+            updateState { copy(aiDeviceHardware = deviceAiHardwareReader.read()) }
+            if (result.isSuccess) {
+                verifyAndActivateDownloadedModel(R.string.settings_ai_download_ok)
+            } else {
+                sendEvent(SettingsUiEvent.ShowToast(R.string.settings_ai_download_failed))
+            }
+        }
+    }
+
+    private suspend fun verifyAndActivateDownloadedModel(successToastResId: Int) {
+        updateState { copy(aiModelTestStatus = AiModelTestStatus.Running) }
+        val latencyMs = localAiEngine.healthCheck()
+        if (latencyMs != null) {
+            settingsRepository.updateSettings { it.copy(ai = it.ai.copy(enabled = true)) }
+            updateState { copy(aiModelTestStatus = AiModelTestStatus.Passed(latencyMs)) }
+            sendEvent(SettingsUiEvent.ShowToast(successToastResId))
+        } else {
+            settingsRepository.updateSettings { it.copy(ai = it.ai.copy(enabled = false)) }
+            updateState { copy(aiModelTestStatus = AiModelTestStatus.Failed) }
+            sendEvent(SettingsUiEvent.ShowToast(R.string.settings_ai_test_failed))
+        }
+    }
+
+    private fun testAiModel() {
+        viewModelScope.launch {
+            updateState { copy(aiModelTestStatus = AiModelTestStatus.Running) }
+            val latencyMs = localAiEngine.healthCheck()
+            updateState {
+                copy(
+                    aiModelTestStatus = if (latencyMs != null) {
+                        AiModelTestStatus.Passed(latencyMs)
+                    } else {
+                        AiModelTestStatus.Failed
+                    }
+                )
+            }
+        }
+    }
+
+    private suspend fun saveGarageAction(action: GarageAction, bearerToken: String?) {
+        garagePromptController.dismiss()
+        cancelActiveGarageTest()
+
+        val previous = settingsRepository.getSettings().garage.actions.firstOrNull { it.id == action.id }
+        val normalizedToken = bearerToken?.trim()?.ifEmpty { null }
+        val previousOrigin = previous?.let { GarageUrlOrigin.of(it.url) }
+        val newOrigin = GarageUrlOrigin.of(action.url)
+        val originChanged = previous != null && (previousOrigin == null || newOrigin == null || previousOrigin != newOrigin)
+
+        settingsRepository.updateSettings { current ->
+            val existing = current.garage.actions
+            val index = existing.indexOfFirst { it.id == action.id }
+            val updated = if (index >= 0) {
+                existing.toMutableList().apply { set(index, action) }
+            } else {
+                existing + action
+            }
+            current.copy(garage = current.garage.copy(actions = updated))
+        }
+
+        if (originChanged) {
+            if (previousOrigin != null) {
+                garageSecretStore.removeToken(action.id, previous.url)
+            } else {
+                garageSecretStore.removeAllForAction(action.id)
+            }
+        }
+        if (normalizedToken != null) {
+            garageSecretStore.setToken(action.id, action.url, normalizedToken)
+        }
+        garagePromptController.dismiss()
+        sendEvent(SettingsUiEvent.ShowToast(R.string.settings_garage_saved_toast))
+    }
+
+    private suspend fun deleteGarageAction(actionId: String) {
+        garagePromptController.dismiss()
+        cancelActiveGarageTest()
+        settingsRepository.updateSettings { current ->
+            val updated = current.garage.actions.filterNot { it.id == actionId }
+            current.copy(garage = current.garage.copy(actions = updated))
+        }
+        garageSecretStore.removeAllForAction(actionId)
+        garagePromptController.dismiss()
+        sendEvent(SettingsUiEvent.ShowToast(R.string.settings_garage_deleted_toast))
+    }
+
+    private fun cancelActiveGarageTest() {
+        ++garageTestRunId
+        garageTestJob?.cancel()
+        garageTestJob = null
+        updateState { copy(garageTestingActionId = null) }
+    }
+
+    private fun testGarageAction(action: GarageAction) {
+        cancelActiveGarageTest()
+        val runId = garageTestRunId
+        garageTestJob = viewModelScope.launch {
+            val saved = settingsRepository.getSettings().garage.actions.firstOrNull { it.id == action.id }
+            if (saved == null || saved != action) {
+                Timber.w("Ignoring stale TestGarageAction for id=%s", action.id)
+                return@launch
+            }
+            updateState { copy(garageTestingActionId = saved.id) }
+            val result = try {
+                val token = garageSecretStore.getToken(saved.id, saved.url)
+                val latest = settingsRepository.getSettings().garage.actions.firstOrNull { it.id == saved.id }
+                if (latest == null || latest != saved) {
+                    Timber.w("Aborted garage test for id=%s because action changed", saved.id)
+                    return@launch
+                }
+                garageWebhookClient.trigger(saved, token)
+            } finally {
+                if (garageTestRunId == runId) {
+                    updateState { copy(garageTestingActionId = null) }
+                }
+            }
+            if (garageTestRunId != runId) return@launch
+            val toast = when (result) {
+                is GarageTriggerResult.Success -> R.string.settings_garage_test_success
+                is GarageTriggerResult.Failure -> R.string.settings_garage_test_failed
+            }
+            sendEvent(SettingsUiEvent.ShowToast(toast))
         }
     }
 

@@ -406,16 +406,6 @@ class VehicleScanViewModelTest {
         assertEquals(listOf(mac), viewModel.uiState.value.scannedDevices.map { it.address })
     }
 
-    @Test
-    fun openSettingsIntentEmitsNavigateToSettings() = runTest {
-        val viewModel = createViewModel()
-
-        viewModel.uiEvents.test {
-            viewModel.sendIntent(VehicleScanUiIntent.OpenSettings)
-            assertTrue(awaitItem() is VehicleScanUiEvent.NavigateToSettings)
-            cancelAndIgnoreRemainingEvents()
-        }
-    }
 
     // region Scanning without the Bluetooth permission
 

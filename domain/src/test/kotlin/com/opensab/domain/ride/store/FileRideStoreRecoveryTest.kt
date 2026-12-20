@@ -1,0 +1,98 @@
+package com.opensab.domain.ride.store
+
+import com.opensab.domain.geo.LatLon
+import com.opensab.domain.ride.T0
+import com.opensab.domain.ride.east
+import com.opensab.domain.ride.fixAt
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class FileRideStoreRecoveryTest {
+
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    private val root get() = folder.root.resolve("rides")
+    private val origin = LatLon(42.5, -8.8)
+    private var nextId = 0
+
+    private fun TestScope.store() = FileRideStore(root, backgroundScope) { "id${nextId++}" }
+
+    private fun open(segment: String, start: Long = T0) =
+        RideCommand.Open(segment, sessionId = 1, vehicleAddress = "F8:55", vehicleName = null, startMillis = start, mergeWindowMillis = 0)
+
+    /** A store that dies after writing fixes: no close ever reaches it. */
+    private suspend fun TestScope.dieWhileRecording(fixes: Int): String {
+        val store = store()
+        store.submit(open("s"))
+        store.submit(RideCommand.Append("s", (0 until fixes).map { fixAt(it.toLong(), east(origin, it * 10.0), speed = 10.0) }, emptyList()))
+        store.flush()
+        return root.listFiles()!!.single { it.isDirectory }.name
+    }
+
+    @Test
+    fun aSegmentWithoutItsDocumentIsClosedAsTruncatedAtItsLastFix() = runTest {
+        val rideId = dieWhileRecording(fixes = 20)
+
+        val recovered = store()
+        recovered.flush()
+
+        val segment = recovered.load(rideId)!!.segments.single().document!!
+        assertEquals(CloseKind.TRUNCATED, segment.closeKind)
+        assertEquals(T0 + 19_000, segment.endMillis)
+        assertEquals(190.0, recovered.rides.value.single().summary!!.distanceMeters, 0.5)
+    }
+
+    @Test
+    fun aHalfWrittenRecordIsCutOffTheTrack() = runTest {
+        val rideId = dieWhileRecording(fixes = 3)
+        val track = root.resolve(rideId).resolve("s").resolve("track.bin")
+        track.appendBytes(ByteArray(7))
+
+        store().flush()
+
+        assertEquals(TrackCodec.HEADER_SIZE + 3L * TrackCodec.RECORD_SIZE, track.length())
+    }
+
+    @Test
+    fun aTruncatedSegmentWithoutFixesIsDropped() = runTest {
+        val rideId = dieWhileRecording(fixes = 1)
+        val track = root.resolve(rideId).resolve("s").resolve("track.bin")
+        track.writeBytes(track.readBytes().copyOf(TrackCodec.HEADER_SIZE))
+
+        val recovered = store()
+        recovered.flush()
+
+        assertEquals(emptyList<RideDocument>(), recovered.rides.value)
+    }
+
+    @Test
+    fun recoveryRunsBeforeTheNextSegmentOpens() = runTest {
+        val rideId = dieWhileRecording(fixes = 5)
+
+        val next = store()
+        next.submit(open("t", start = T0 + 60_000))
+        next.submit(RideCommand.Append("t", listOf(fixAt(60, origin)), emptyList()))
+        next.flush()
+
+        assertTrue(root.resolve(rideId).resolve("s").resolve("segment.json").exists())
+    }
+
+    @Test
+    fun anUnreadableTrackMarksTheRideUnsupportedAndKeepsIt() = runTest {
+        val rideId = dieWhileRecording(fixes = 5)
+        val track = root.resolve(rideId).resolve("s").resolve("track.bin")
+        track.writeBytes(track.readBytes().also { it[4] = 9 })
+
+        val recovered = store()
+        recovered.flush()
+
+        assertTrue(recovered.rides.value.single().unsupported)
+        assertTrue(track.exists())
+    }
+}

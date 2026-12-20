@@ -8,12 +8,10 @@ import com.opensab.sab.protocol.projection.ReceiptParser
 import com.opensab.sab.session.ble.GattTransport
 import com.opensab.sab.session.coroutines.isCancellationOfTheCaller
 import com.opensab.sab.session.coroutines.runCatchingCancellable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeout
@@ -45,9 +43,16 @@ interface ControlPointGateway {
 
 class DefaultControlPointGateway : ControlPointGateway {
 
-    private val pendingCommands: Deque<ByteArray> = ArrayDeque()
+    private class Pending(val commandId: CommandId, val requestId: Int)
+
+    private val pendingCommands: Deque<Pending> = ArrayDeque()
     private val commandMutex = Mutex()
-    private val receiptsFlow = MutableSharedFlow<Receipt>(replay = 64, extraBufferCapacity = 64)
+    private class Waiter(val command: CommandId, val id: Int) {
+        val result = CompletableDeferred<Receipt>()
+    }
+
+    @Volatile
+    private var waiter: Waiter? = null
     private var subscriptionJob: Job? = null
 
     override suspend fun start(transport: GattTransport, scope: CoroutineScope) {
@@ -64,7 +69,10 @@ class DefaultControlPointGateway : ControlPointGateway {
                 ).collect { raw ->
                     val receipt = runCatchingCancellable { ReceiptParser.parse(raw) }.getOrNull()
                     if (receipt != null) {
-                        receiptsFlow.emit(receipt)
+                        val target = waiter
+                        if (target != null && target.command == receipt.commandId && target.id == receipt.requestId) {
+                            target.result.complete(receipt)
+                        }
                     }
                 }
             } catch (e: Throwable) {
@@ -93,12 +101,10 @@ class DefaultControlPointGateway : ControlPointGateway {
         }
     }
 
-    /** Also drops the cached receipts: they answered this session's frames, not the next one's. */
-    @OptIn(ExperimentalCoroutinesApi::class)
     override fun stop() {
         subscriptionJob?.cancel()
         subscriptionJob = null
-        receiptsFlow.resetReplayCache()
+        waiter?.result?.cancel()
         clear()
     }
 
@@ -108,18 +114,29 @@ class DefaultControlPointGateway : ControlPointGateway {
         requestId: Int,
         payload: ByteArray
     ): Receipt {
-        synchronized(pendingCommands) { pendingCommands.addLast(payload) }
+        val pending = Pending(commandId, requestId)
+        synchronized(pendingCommands) { pendingCommands.addLast(pending) }
+        Log.d("Enqueued commandId=0x%02X requestId=%d bytes=%d", commandId.value, requestId, payload.size)
         try {
             commandMutex.lock()
+        } catch (cancelled: CancellationException) {
+            val replacement = synchronized(pendingCommands) {
+                pendingCommands.asSequence().dropWhile { it !== pending }.drop(1)
+                    .firstOrNull { it.commandId == commandId }
+            }
+            if (replacement != null) {
+                Log.d(
+                    "Superseded in queue commandId=0x%02X requestId=%d cancelled with newer requestId=%d waiting",
+                    commandId.value, requestId, replacement.requestId
+                )
+            } else {
+                Log.d("Cancelled in queue commandId=0x%02X requestId=%d", commandId.value, requestId)
+            }
+            throw cancelled
         } finally {
-            // A dispatch cancelled while it waits for the wire must leave the queue too.
-            synchronized(pendingCommands) { pendingCommands.remove(payload) }
+            synchronized(pendingCommands) { pendingCommands.remove(pending) }
         }
         return try {
-            val queued = synchronized(pendingCommands) { pendingCommands.size }
-            if (queued > 0) {
-                Log.d("Dispatching frame with %d more waiting in the queue", queued)
-            }
             sendFrameAndWaitForReceipt(
                 transport = transport,
                 commandId = commandId,
@@ -145,19 +162,22 @@ class DefaultControlPointGateway : ControlPointGateway {
             "ControlPointGateway must be started with a session CoroutineScope before dispatching frames"
         }
 
-        transport.writeCharacteristic(
-            serviceUuid = SabGattUuids.SERVICE_DATA_COMM,
-            characteristicUuid = SabGattUuids.CHAR_DATA_COMM_CONTROL_POINT,
-            payload = payload,
-            withResponse = false
-        ).getOrThrow()
-
-        val receipt = withTimeoutOrNull(2.seconds) {
-            receiptsFlow
-                .first { it.commandId == commandId && it.requestId == requestId }
-        } ?: throw ProjectionTimeoutException(
-            "Watchdog expired waiting for Receipt on command 0x%02X (requestId=$requestId)".format(commandId.value)
-        )
+        Log.d("Writing to wire commandId=0x%02X requestId=%d bytes=%d", commandId.value, requestId, payload.size)
+        val target = Waiter(commandId, requestId)
+        waiter = target
+        val receipt = try {
+            transport.writeCharacteristic(
+                serviceUuid = SabGattUuids.SERVICE_DATA_COMM,
+                characteristicUuid = SabGattUuids.CHAR_DATA_COMM_CONTROL_POINT,
+                payload = payload,
+                withResponse = false
+            ).getOrThrow()
+            withTimeoutOrNull(2.seconds) { target.result.await() } ?: throw ProjectionTimeoutException(
+                "Watchdog expired waiting for Receipt on command 0x%02X (requestId=$requestId)".format(commandId.value)
+            )
+        } finally {
+            waiter = null
+        }
 
         if (commandId == CommandId.REQUEST_SAB_MODE) {
             Log.i(

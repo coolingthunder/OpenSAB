@@ -2,10 +2,8 @@ package com.opensab.sab.session
 
 /**
  * A resource that lives with one [SabSession]: started once the pipeline connects, in a fixed
- * order, and closed in the reverse order when the session does. The order and the registration are
- * the caller's job — [onSessionStarted] runs, then the caller registers [onSessionClosing] with
- * [SabSession.onClose] right away, the same "register at acquisition" discipline
- * [SabSession.onClose] itself documents.
+ * order, and closed in the reverse order when the session does. The controller registers [onSessionClosing] before invoking
+ * [onSessionStarted] so that a partially started participant can release its resources.
  */
 interface SessionParticipant {
     val name: String

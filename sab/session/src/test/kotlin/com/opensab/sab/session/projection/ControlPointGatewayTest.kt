@@ -29,6 +29,34 @@ class ControlPointGatewayTest {
     private val testScope = TestScope(testDispatcher)
 
     @Test
+    fun reusedIdNeedsFreshReceipt() = testScope.runTest {
+        val firstLink = MockGattTransport()
+        firstLink.connect()
+        firstLink.onCharacteristicWrite = { uuid, payload ->
+            if (uuid == SabGattUuids.CHAR_DATA_COMM_CONTROL_POINT) {
+                firstLink.emitNotification(
+                    SabGattUuids.SERVICE_DATA_COMM,
+                    SabGattUuids.CHAR_DATA_COMM_CONTROL_POINT,
+                    byteArrayOf(payload[0], payload[1], 0x01)
+                )
+            }
+        }
+        val gateway = DefaultControlPointGateway()
+        gateway.start(firstLink, backgroundScope)
+        val ids = com.opensab.sab.protocol.projection.RequestIdGenerator()
+        val first = ids.nextId()
+        gateway.dispatch(firstLink, CommandId.REQUEST_SAB_MODE, first, byteArrayOf(10, first.toByte()))
+        repeat(254) { ids.nextId() }
+        val wrapped = ids.nextId()
+        assertEquals(first, wrapped)
+        firstLink.onCharacteristicWrite = { _, _ -> }
+        val result = runCatching {
+            gateway.dispatch(firstLink, CommandId.REQUEST_SAB_MODE, wrapped, byteArrayOf(10, wrapped.toByte()))
+        }
+        assertTrue(result.exceptionOrNull() is ProjectionTimeoutException)
+    }
+
+    @Test
     fun shouldSubscribeToNotificationsBeforeWritingTheFrame() = testScope.runTest {
         val events = mutableListOf<String>()
         val baseTransport = MockGattTransport()

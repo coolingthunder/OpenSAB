@@ -45,6 +45,7 @@ object SystemScreenPolicy {
         PermissionId.BLUETOOTH,
         PermissionId.NOTIFICATIONS,
         PermissionId.LOCATION_WEATHER,
+        PermissionId.LOCATION_RIDES,
         PermissionId.MICROPHONE,
         PermissionId.CONTACTS,
         PermissionId.PLACE_CALLS,

@@ -1,5 +1,7 @@
 package com.opensab.cluster
 
+import com.opensab.cluster.call.CallPageProvider
+import com.opensab.cluster.mirror.MirrorState
 import com.opensab.cluster.mirror.ProjectionMirror
 import com.opensab.cluster.mirror.mirrorDeliveryOf
 import com.opensab.domain.audio.Cue
@@ -106,7 +108,10 @@ class BaseStateManager(
      * `RENDEZVOUS` and not a buffer: a mounted page produces one action, at the end of its work,
      * and a queue of them would mean a page navigating twice from a mount that is already over.
      */
-    private val pageActions = Channel<NavigationAction>(Channel.RENDEZVOUS)
+    private class Completion(val mount: Any, val action: NavigationAction)
+    private var mount = Any()
+    private var mountGeneration = 0L
+    private val pageActions = Channel<Completion>(Channel.RENDEZVOUS)
 
     /** Applies what [workJob] asks for, from outside the job that asked. Sibling of [eventJob]. */
     private var actionJob: Job? = null
@@ -137,7 +142,12 @@ class BaseStateManager(
         eventJob = scope.launch {
             inputDispatcher.events.collect { event ->
                 if (event is HandlebarEvent.ButtonPressed) {
-                    onButtonPressed(event.functionId)
+                    val target = (projectionMirror.state.value as? MirrorState.Projecting)?.renderToken
+                    if (event.sequence > mountGeneration && renderedPage === stack.peek() &&
+                        (event.renderToken == null || event.renderToken == target)
+                    ) {
+                        onButtonPressed(event.functionId)
+                    }
                 }
             }
         }
@@ -157,8 +167,8 @@ class BaseStateManager(
         // The navigation a page's own work asks for, applied from the session and never from the
         // job that produced it: applying it cancels that job (see [workJob]).
         actionJob = scope.launch {
-            for (action in pageActions) {
-                apply(action)
+            for (completion in pageActions) {
+                if (completion.mount === mount && renderedPage === stack.peek()) apply(completion.action)
             }
         }
     }
@@ -249,6 +259,7 @@ class BaseStateManager(
         cueJob = null
         workJob?.cancel()
         workJob = null
+        mount = Any()
         renderedPage = null
     }
 
@@ -335,6 +346,8 @@ class BaseStateManager(
 
             NavigationAction.Reset -> {
                 stack.resetToRoot()
+                val claim = interruptingPage
+                if (claim is CallPageProvider && claim.isLive) stack.interrupt(claim)
                 projectActivePage()
             }
 
@@ -349,11 +362,18 @@ class BaseStateManager(
         if (projectingOn == ScreenGrant.NONE) {
             return
         }
-        val page = stack.peek() ?: return
+        var page = stack.peek() ?: return
+        while (page !== interruptingPage && page is CallPageProvider && page.shouldPopWhenStale && stack.size > 1) {
+            stack.pop()
+            page = stack.peek() ?: return
+        }
+        if (page === interruptingPage && page is CallPageProvider && !page.isLive) return
 
         val s = scope
         if (s != null && page !== renderedPage) {
             redrawJob?.cancel()
+            mount = Any()
+            mountGeneration = HandlebarEvent.ButtonPressed.nextSequence()
             renderedPage = page
             redrawJob = s.launch {
                 page.invalidations.collect { invalidate() }
@@ -391,7 +411,8 @@ class BaseStateManager(
             // leaves by the channel: applying it here would cancel this very job.
             workJob?.cancel()
             workJob = if (page is WorkingPage) {
-                s.launch { pageActions.send(page.work()) }
+                val origin = mount
+                s.launch { pageActions.send(Completion(origin, page.work())) }
             } else {
                 null
             }
@@ -402,9 +423,9 @@ class BaseStateManager(
 
         // Mirror first, verdict after. That order is what makes a rejection leave the mirror
         // painted and marked stale, which is the truth: the cluster still shows the previous page.
-        projectionMirror.publishPage(page.mirror(), stack.snapshot().map { it.name })
+        val token = projectionMirror.publishPage(page.mirror(), stack.snapshot().map { it.name })
         val result = screenProjector.updateBaseScreen(frame)
             .onFailure { Log.w(it, "Could not project page %s", page.name) }
-        projectionMirror.publishDelivery(mirrorDeliveryOf(result, handoverConfirmed = projectingOn == ScreenGrant.CONFIRMED))
+        projectionMirror.publishDelivery(token, mirrorDeliveryOf(result, handoverConfirmed = projectingOn == ScreenGrant.CONFIRMED))
     }
 }

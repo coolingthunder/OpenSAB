@@ -17,7 +17,7 @@ interface PageProviderFactory {
     fun createRootMenuPage(): RootMenuPageProvider
     fun createInterruptSource(): InterruptSource
 
-    // Identity contracts (session-scoped / retained)
+    // Live pages retain session identity. Call menus and weather pages start fresh.
     fun callPage(): CallPageProvider
     fun callMenuPage(): CallMenuPageProvider
     fun createWeatherPage(): WeatherPageProvider

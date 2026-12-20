@@ -67,7 +67,7 @@ class DefaultSessionPipelineTest {
     private fun createPrimedTransport(
         seriesCode: String = "0583",
         aesKey: ByteArray = ByteArray(16) { 0x42.toByte() },
-        onDataCommWritten: ((ByteArray) -> Unit)? = null
+        onDataCommWritten: (suspend (ByteArray) -> Unit)? = null
     ): MockGattTransport {
         val transport = MockGattTransport()
         transport.connect()
@@ -208,6 +208,36 @@ class DefaultSessionPipelineTest {
     // -----------------------------------------------------------------------------------------
     // Tests
     // -----------------------------------------------------------------------------------------
+
+    @Test
+    fun grantAndReturnDuringInitialWriteStopsBothTimers() = runTest {
+        var requests = 0
+        var overdue = false
+        val (pipeline, _) = pipeline(onSabModeNotGranted = { overdue = true })
+        lateinit var transport: MockGattTransport
+        transport = createPrimedTransport {
+            if (it.isSabModeRequest()) {
+                requests++
+                transport.notifyMode(0x09)
+                transport.notifyMode(0x0A)
+                kotlinx.coroutines.delay(10)
+            }
+        }
+        pipeline.open(session(), transport) { }
+        advanceTimeBy(12.seconds)
+        assertEquals(1, requests)
+        assertEquals(false, overdue)
+    }
+
+    @Test
+    fun lostLinkCannotFinishOpening() = runTest {
+        val (pipeline, _) = pipeline()
+        lateinit var transport: MockGattTransport
+        transport = createPrimedTransport { if (it.isSabModeRequest()) transport.disconnect() }
+        val session = session()
+        assertTrue(runCatching { pipeline.open(session, transport) { } }.isFailure)
+        assertEquals(null, session.connected)
+    }
 
     @Test
     fun `full pipeline produces Connected with correct vehicle identity`() = runTest {

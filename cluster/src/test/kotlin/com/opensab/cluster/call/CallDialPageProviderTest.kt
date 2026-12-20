@@ -2,7 +2,6 @@ package com.opensab.cluster.call
 import app.cash.turbine.test
 import com.opensab.cluster.CuingPage
 import com.opensab.cluster.NavigationAction
-import com.opensab.cluster.StubPageProvider
 import com.opensab.cluster.mirror.MirrorActionToken
 import com.opensab.cluster.mirror.MirrorSlot
 import com.opensab.cluster.text.ClusterTextResolver
@@ -46,7 +45,6 @@ class CallDialPageProviderTest {
     private val directory = MockContactDirectory()
     private val dialer = MockCallDialer()
     private val volume = RecordingVolumeSource()
-    private val livePage = StubPageProvider("CallPage", ProjectionFrame.RequestSabMode(1))
     private val activeCall = MutableStateFlow<CallInfo?>(null)
 
     private val anaMobile = CallTarget("Ana Ruiz", "600100100", PhoneKind.MOBILE)
@@ -60,11 +58,26 @@ class CallDialPageProviderTest {
         recognizer = recognizer,
         directory = directory,
         dialer = dialer,
-        livePageFactory = { livePage },
         activeCall = activeCall,
         copy = copy,
         volumeSource = volume
     )
+
+    @Test
+    fun remountAfterConfirmationNeverDialsTwice() = runTest {
+        val page = page(DialSeed.Favorites(listOf(anaMobile)))
+        val first = backgroundScope.launch { page.work() }
+        runCurrent()
+        page.onInput(FunctionId.SELECT)
+        runCurrent()
+        first.cancel()
+        runCurrent()
+        val remounted = async { page.work() }
+        runCurrent()
+        assertEquals(listOf(anaMobile.number), dialer.placedNumbers)
+        assertEquals(NavigationAction.Pop, page.onInput(FunctionId.PREVIOUS))
+        assertEquals(NavigationAction.Pop, remounted.await())
+    }
 
     @Test
     fun `should start on the confirmation when it is seeded with favourites`() = runTest {
@@ -104,7 +117,7 @@ class CallDialPageProviderTest {
     }
 
     @Test
-    fun `should replace itself with the live call page once it is placed`() = runTest {
+    fun `should return to the menu after placement`() = runTest {
         val page = page(DialSeed.Favorites(listOf(anaMobile)))
         val action = async { page.work() }
         runCurrent()
@@ -112,7 +125,7 @@ class CallDialPageProviderTest {
         page.onInput(FunctionId.SELECT)
         runCurrent()
 
-        assertEquals(NavigationAction.Replace(livePage), action.await())
+        assertEquals(NavigationAction.Pop, action.await())
     }
 
     /**
@@ -137,11 +150,11 @@ class CallDialPageProviderTest {
         activeCall.value = CallInfo("Ana Ruiz", "600100100", CallStatus.ACTIVE)
         runCurrent()
 
-        assertEquals(NavigationAction.Replace(livePage), action.await())
+        assertEquals(NavigationAction.Pop, action.await())
     }
 
     @Test
-    fun `should hand over anyway when the call never shows up`() = runTest {
+    fun `should pop when the call never shows up`() = runTest {
         val page = page(DialSeed.Favorites(listOf(anaMobile)))
         val action = async { page.work() }
         runCurrent()
@@ -152,7 +165,7 @@ class CallDialPageProviderTest {
         runCurrent()
 
         assertTrue(action.isCompleted)
-        assertEquals(NavigationAction.Replace(livePage), action.await())
+        assertEquals(NavigationAction.Pop, action.await())
     }
 
     @Test
@@ -188,11 +201,11 @@ class CallDialPageProviderTest {
         runCurrent()
 
         assertEquals(listOf("600100100", "600100100"), dialer.placedNumbers)
-        assertEquals(NavigationAction.Replace(livePage), action.await())
+        assertEquals(NavigationAction.Pop, action.await())
     }
 
     @Test
-    fun `should answer no key while the call is being placed`() = runTest {
+    fun `should allow backing out while placement is suspended`() = runTest {
         val suspendingDialer = object : CallDialer {
             val gate = CompletableDeferred<Boolean>()
             override suspend fun place(number: String): Boolean = gate.await()
@@ -202,7 +215,6 @@ class CallDialPageProviderTest {
             recognizer = recognizer,
             directory = directory,
             dialer = suspendingDialer,
-            livePageFactory = { livePage },
             copy = englishClusterText,
             volumeSource = volume,
             activeCall = activeCall
@@ -214,7 +226,7 @@ class CallDialPageProviderTest {
         runCurrent()
 
         assertEquals(DialState.Placing(anaMobile), page.state.value)
-        assertEquals(NavigationAction.None, page.onInput(FunctionId.BACK))
+        assertEquals(NavigationAction.Pop, page.onInput(FunctionId.BACK))
         assertEquals(NavigationAction.None, page.onInput(FunctionId.SELECT))
 
         suspendingDialer.gate.complete(true)
@@ -342,7 +354,6 @@ class CallDialPageProviderTest {
             recognizer = missingRec,
             directory = directory,
             dialer = dialer,
-            livePageFactory = { livePage },
             copy = englishClusterText,
             volumeSource = volume,
             activeCall = activeCall
@@ -375,7 +386,6 @@ class CallDialPageProviderTest {
                 recognizer = r,
                 directory = d,
                 dialer = dialer,
-                livePageFactory = { livePage },
                 copy = englishClusterText,
                 volumeSource = volume,
                 activeCall = activeCall
@@ -487,19 +497,19 @@ class CallDialPageProviderTest {
     fun `should own the volume on every face but the confirmation`() = runTest {
         val pages = listOf(
             // Face 1: Listening
-            CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer(), directory, dialer, { livePage }, englishClusterText, volume, activeCall = activeCall),
+            CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer(), directory, dialer, englishClusterText, volume, activeCall = activeCall),
             // Face 2: NothingUnderstood
-            CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer().apply { willHearNothing() }, directory, dialer, { livePage }, englishClusterText, volume, activeCall = activeCall).also {
+            CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer().apply { willHearNothing() }, directory, dialer, englishClusterText, volume, activeCall = activeCall).also {
                 backgroundScope.launch { it.work() }
                 runCurrent()
             },
             // Face 3: NoMatch
-            CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer().apply { willHear("Nobody") }, MockContactDirectory(), dialer, { livePage }, englishClusterText, volume, activeCall = activeCall).also {
+            CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer().apply { willHear("Nobody") }, MockContactDirectory(), dialer, englishClusterText, volume, activeCall = activeCall).also {
                 backgroundScope.launch { it.work() }
                 runCurrent()
             },
             // Face 4: Failed
-            CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer().apply { willFail(RecognitionFailure.NETWORK) }, directory, dialer, { livePage }, englishClusterText, volume, activeCall = activeCall).also {
+            CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer().apply { willFail(RecognitionFailure.NETWORK) }, directory, dialer, englishClusterText, volume, activeCall = activeCall).also {
                 backgroundScope.launch { it.work() }
                 runCurrent()
             },
@@ -511,7 +521,6 @@ class CallDialPageProviderTest {
                 object : CallDialer {
                     override suspend fun place(number: String): Boolean = CompletableDeferred<Boolean>().await()
                 },
-                { livePage },
                 englishClusterText,
                 volume,
                 activeCall = activeCall
@@ -522,7 +531,7 @@ class CallDialPageProviderTest {
                 runCurrent()
             },
             // Face 6: NotPlaced
-            CallDialPageProvider(DialSeed.Favorites(listOf(anaMobile)), recognizer, directory, MockCallDialer(succeeds = false), { livePage }, englishClusterText, volume, activeCall = activeCall).also {
+            CallDialPageProvider(DialSeed.Favorites(listOf(anaMobile)), recognizer, directory, MockCallDialer(succeeds = false), englishClusterText, volume, activeCall = activeCall).also {
                 backgroundScope.launch { it.work() }
                 runCurrent()
                 it.onInput(FunctionId.SELECT)
@@ -541,12 +550,12 @@ class CallDialPageProviderTest {
             p.onInput(FunctionId.VOLUME_DOWN)
             p.onInput(FunctionId.VOLUME_MUTE)
 
-            assertEquals("raises through both namings", initialRaise + 2, volume.raiseCalls)
+            assertEquals("raises through both namings", initialRaise + (if (p.state.value is DialState.Placing) 1 else 2), volume.raiseCalls)
             assertEquals("lowers through both namings", initialLower + 2, volume.lowerCalls)
             assertEquals("mutes", initialMute + 1, volume.muteCalls)
         }
 
-        val pConfirming = CallDialPageProvider(DialSeed.Favorites(listOf(anaMobile, anaHome)), recognizer, directory, dialer, { livePage }, englishClusterText, volume, activeCall = activeCall)
+        val pConfirming = CallDialPageProvider(DialSeed.Favorites(listOf(anaMobile, anaHome)), recognizer, directory, dialer, englishClusterText, volume, activeCall = activeCall)
         val volCallsBefore = volume.totalCalls
         pConfirming.onInput(FunctionId.PREVIOUS)
         pConfirming.onInput(FunctionId.VOLUME_UP)
@@ -558,17 +567,17 @@ class CallDialPageProviderTest {
     @Test
     fun `should reset to the carousel on MENU from every face`() = runTest {
         val pages = listOf(
-            "Listening" to CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer(), directory, dialer, { livePage }, englishClusterText, volume, activeCall = activeCall),
-            "Confirming" to CallDialPageProvider(DialSeed.Favorites(listOf(anaMobile)), recognizer, directory, dialer, { livePage }, englishClusterText, volume, activeCall = activeCall),
-            "NothingUnderstood" to CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer().apply { willHearNothing() }, directory, dialer, { livePage }, englishClusterText, volume, activeCall = activeCall).also {
+            "Listening" to CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer(), directory, dialer, englishClusterText, volume, activeCall = activeCall),
+            "Confirming" to CallDialPageProvider(DialSeed.Favorites(listOf(anaMobile)), recognizer, directory, dialer, englishClusterText, volume, activeCall = activeCall),
+            "NothingUnderstood" to CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer().apply { willHearNothing() }, directory, dialer, englishClusterText, volume, activeCall = activeCall).also {
                 backgroundScope.launch { it.work() }
                 runCurrent()
             },
-            "NoMatch" to CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer().apply { willHear("Nobody") }, MockContactDirectory(), dialer, { livePage }, englishClusterText, volume, activeCall = activeCall).also {
+            "NoMatch" to CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer().apply { willHear("Nobody") }, MockContactDirectory(), dialer, englishClusterText, volume, activeCall = activeCall).also {
                 backgroundScope.launch { it.work() }
                 runCurrent()
             },
-            "Failed" to CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer().apply { willFail(RecognitionFailure.NETWORK) }, directory, dialer, { livePage }, englishClusterText, volume, activeCall = activeCall).also {
+            "Failed" to CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer().apply { willFail(RecognitionFailure.NETWORK) }, directory, dialer, englishClusterText, volume, activeCall = activeCall).also {
                 backgroundScope.launch { it.work() }
                 runCurrent()
             },
@@ -579,7 +588,6 @@ class CallDialPageProviderTest {
                 object : CallDialer {
                     override suspend fun place(number: String): Boolean = CompletableDeferred<Boolean>().await()
                 },
-                { livePage },
                 englishClusterText,
                 volume,
                 activeCall = activeCall
@@ -589,7 +597,7 @@ class CallDialPageProviderTest {
                 it.onInput(FunctionId.SELECT)
                 runCurrent()
             },
-            "NotPlaced" to CallDialPageProvider(DialSeed.Favorites(listOf(anaMobile)), recognizer, directory, MockCallDialer(succeeds = false), { livePage }, englishClusterText, volume, activeCall = activeCall).also {
+            "NotPlaced" to CallDialPageProvider(DialSeed.Favorites(listOf(anaMobile)), recognizer, directory, MockCallDialer(succeeds = false), englishClusterText, volume, activeCall = activeCall).also {
                 backgroundScope.launch { it.work() }
                 runCurrent()
                 it.onInput(FunctionId.SELECT)
@@ -611,30 +619,30 @@ class CallDialPageProviderTest {
             "NothingUnderstood" to setOf(MirrorActionToken.RETRY_DICTATION),
             "NoMatch" to setOf(MirrorActionToken.RETRY_DICTATION),
             "Failed" to setOf(MirrorActionToken.RETRY_DICTATION),
-            "Placing" to emptySet(),
+            "Placing" to setOf(MirrorActionToken.GO_BACK),
             "NotPlaced" to setOf(MirrorActionToken.RETRY_CALL)
         )
 
         val pages = listOf(
-            "Listening" to CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer(), directory, dialer, { livePage }, englishClusterText, volume, activeCall = activeCall),
+            "Listening" to CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer(), directory, dialer, englishClusterText, volume, activeCall = activeCall),
             "ConfirmingVoice" to CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer().apply { willHear("llama a Ana") }, directory.apply {
                 results = listOf(Contact(1, "Ana Ruiz", false, listOf(PhoneNumber("600100100", PhoneKind.MOBILE))))
-            }, dialer, { livePage }, englishClusterText, volume,
+            }, dialer, englishClusterText, volume,
             activeCall = activeCall
         ).also {
                 backgroundScope.launch { it.work() }
                 runCurrent()
             },
-            "ConfirmingFav" to CallDialPageProvider(DialSeed.Favorites(listOf(anaMobile)), recognizer, directory, dialer, { livePage }, englishClusterText, volume, activeCall = activeCall),
-            "NothingUnderstood" to CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer().apply { willHearNothing() }, directory, dialer, { livePage }, englishClusterText, volume, activeCall = activeCall).also {
+            "ConfirmingFav" to CallDialPageProvider(DialSeed.Favorites(listOf(anaMobile)), recognizer, directory, dialer, englishClusterText, volume, activeCall = activeCall),
+            "NothingUnderstood" to CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer().apply { willHearNothing() }, directory, dialer, englishClusterText, volume, activeCall = activeCall).also {
                 backgroundScope.launch { it.work() }
                 runCurrent()
             },
-            "NoMatch" to CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer().apply { willHear("Nobody") }, MockContactDirectory(), dialer, { livePage }, englishClusterText, volume, activeCall = activeCall).also {
+            "NoMatch" to CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer().apply { willHear("Nobody") }, MockContactDirectory(), dialer, englishClusterText, volume, activeCall = activeCall).also {
                 backgroundScope.launch { it.work() }
                 runCurrent()
             },
-            "Failed" to CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer().apply { willFail(RecognitionFailure.NETWORK) }, directory, dialer, { livePage }, englishClusterText, volume, activeCall = activeCall).also {
+            "Failed" to CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer().apply { willFail(RecognitionFailure.NETWORK) }, directory, dialer, englishClusterText, volume, activeCall = activeCall).also {
                 backgroundScope.launch { it.work() }
                 runCurrent()
             },
@@ -645,7 +653,6 @@ class CallDialPageProviderTest {
                 object : CallDialer {
                     override suspend fun place(number: String): Boolean = CompletableDeferred<Boolean>().await()
                 },
-                { livePage },
                 englishClusterText,
                 volume,
                 activeCall = activeCall
@@ -655,7 +662,7 @@ class CallDialPageProviderTest {
                 it.onInput(FunctionId.SELECT)
                 runCurrent()
             },
-            "NotPlaced" to CallDialPageProvider(DialSeed.Favorites(listOf(anaMobile)), recognizer, directory, MockCallDialer(succeeds = false), { livePage }, englishClusterText, volume, activeCall = activeCall).also {
+            "NotPlaced" to CallDialPageProvider(DialSeed.Favorites(listOf(anaMobile)), recognizer, directory, MockCallDialer(succeeds = false), englishClusterText, volume, activeCall = activeCall).also {
                 backgroundScope.launch { it.work() }
                 runCurrent()
                 it.onInput(FunctionId.SELECT)
@@ -747,20 +754,20 @@ class CallDialPageProviderTest {
             "Confirming" to { page(DialSeed.Favorites(listOf(anaMobile))) },
             "NothingUnderstood" to {
                 val r = MockSpeechRecognizer().apply { willHearNothing() }
-                CallDialPageProvider(DialSeed.Voice, r, directory, dialer, { livePage }, englishClusterText, volume, activeCall = activeCall).also {
+                CallDialPageProvider(DialSeed.Voice, r, directory, dialer, englishClusterText, volume, activeCall = activeCall).also {
                     backgroundScope.launch { it.work() }
                 }
             },
             "NoMatch" to {
                 val r = MockSpeechRecognizer().apply { willHear("Nobody") }
                 val d = MockContactDirectory()
-                CallDialPageProvider(DialSeed.Voice, r, d, dialer, { livePage }, englishClusterText, volume, activeCall = activeCall).also {
+                CallDialPageProvider(DialSeed.Voice, r, d, dialer, englishClusterText, volume, activeCall = activeCall).also {
                     backgroundScope.launch { it.work() }
                 }
             },
             "Failed" to {
                 val r = MockSpeechRecognizer().apply { willFail(RecognitionFailure.NETWORK) }
-                CallDialPageProvider(DialSeed.Voice, r, directory, dialer, { livePage }, englishClusterText, volume, activeCall = activeCall).also {
+                CallDialPageProvider(DialSeed.Voice, r, directory, dialer, englishClusterText, volume, activeCall = activeCall).also {
                     backgroundScope.launch { it.work() }
                 }
             },
@@ -768,7 +775,7 @@ class CallDialPageProviderTest {
                 val suspendingDialer = object : CallDialer {
                     override suspend fun place(number: String): Boolean = CompletableDeferred<Boolean>().await()
                 }
-                CallDialPageProvider(DialSeed.Favorites(listOf(anaMobile)), recognizer, directory, suspendingDialer, { livePage }, englishClusterText, volume, activeCall = activeCall).also {
+                CallDialPageProvider(DialSeed.Favorites(listOf(anaMobile)), recognizer, directory, suspendingDialer, englishClusterText, volume, activeCall = activeCall).also {
                     backgroundScope.launch { it.work() }
                     runCurrent()
                     it.onInput(FunctionId.SELECT)
@@ -776,7 +783,7 @@ class CallDialPageProviderTest {
             },
             "NotPlaced" to {
                 val d = MockCallDialer(succeeds = false)
-                CallDialPageProvider(DialSeed.Favorites(listOf(anaMobile)), recognizer, directory, d, { livePage }, englishClusterText, volume, activeCall = activeCall).also {
+                CallDialPageProvider(DialSeed.Favorites(listOf(anaMobile)), recognizer, directory, d, englishClusterText, volume, activeCall = activeCall).also {
                     backgroundScope.launch { it.work() }
                     runCurrent()
                     it.onInput(FunctionId.SELECT)
@@ -842,19 +849,19 @@ class CallDialPageProviderTest {
     fun `should stay quiet when the vertical keys are the volume`() = runTest {
         val pages = listOf(
             // Face: Listening
-            CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer(), directory, dialer, { livePage }, englishClusterText, volume, activeCall = activeCall),
+            CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer(), directory, dialer, englishClusterText, volume, activeCall = activeCall),
             // Face: NothingUnderstood
-            CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer().apply { willHearNothing() }, directory, dialer, { livePage }, englishClusterText, volume, activeCall = activeCall).also {
+            CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer().apply { willHearNothing() }, directory, dialer, englishClusterText, volume, activeCall = activeCall).also {
                 backgroundScope.launch { it.work() }
                 runCurrent()
             },
             // Face: NoMatch
-            CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer().apply { willHear("Nobody") }, MockContactDirectory(), dialer, { livePage }, englishClusterText, volume, activeCall = activeCall).also {
+            CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer().apply { willHear("Nobody") }, MockContactDirectory(), dialer, englishClusterText, volume, activeCall = activeCall).also {
                 backgroundScope.launch { it.work() }
                 runCurrent()
             },
             // Face: Failed
-            CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer().apply { willFail(RecognitionFailure.NETWORK) }, directory, dialer, { livePage }, englishClusterText, volume, activeCall = activeCall).also {
+            CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer().apply { willFail(RecognitionFailure.NETWORK) }, directory, dialer, englishClusterText, volume, activeCall = activeCall).also {
                 backgroundScope.launch { it.work() }
                 runCurrent()
             },
@@ -866,7 +873,6 @@ class CallDialPageProviderTest {
                 object : CallDialer {
                     override suspend fun place(number: String): Boolean = CompletableDeferred<Boolean>().await()
                 },
-                { livePage },
                 englishClusterText,
                 volume,
                 activeCall = activeCall
@@ -877,7 +883,7 @@ class CallDialPageProviderTest {
                 runCurrent()
             },
             // Face: NotPlaced
-            CallDialPageProvider(DialSeed.Favorites(listOf(anaMobile)), recognizer, directory, MockCallDialer(succeeds = false), { livePage }, englishClusterText, volume, activeCall = activeCall).also {
+            CallDialPageProvider(DialSeed.Favorites(listOf(anaMobile)), recognizer, directory, MockCallDialer(succeeds = false), englishClusterText, volume, activeCall = activeCall).also {
                 backgroundScope.launch { it.work() }
                 runCurrent()
                 it.onInput(FunctionId.SELECT)
@@ -900,7 +906,7 @@ class CallDialPageProviderTest {
 
     @Test
     fun `should cue a call that went`() = runTest {
-        // SUCCESS, and before the Replace — captured rather than discarded, so both halves are
+        // SUCCESS, and before the Pop — captured rather than discarded, so both halves are
         // actually pinned.
         val page = page(DialSeed.Favorites(listOf(anaMobile)))
         val heard = cuesOf(page)
@@ -911,7 +917,7 @@ class CallDialPageProviderTest {
         runCurrent()
 
         assertEquals(listOf(Cue.SUCCESS), heard)
-        assertEquals(NavigationAction.Replace(livePage), action.await())
+        assertEquals(NavigationAction.Pop, action.await())
     }
 
     @Test
@@ -939,7 +945,6 @@ class CallDialPageProviderTest {
             MockSpeechRecognizer().apply { willHearNothing() },
             directory,
             dialer,
-            { livePage },
             englishClusterText,
             volume,
             activeCall = activeCall
@@ -955,7 +960,6 @@ class CallDialPageProviderTest {
             MockSpeechRecognizer().apply { willHear("Nobody") },
             MockContactDirectory(),
             dialer,
-            { livePage },
             englishClusterText,
             volume,
             activeCall = activeCall
@@ -970,7 +974,6 @@ class CallDialPageProviderTest {
             MockSpeechRecognizer().apply { willFail(RecognitionFailure.NETWORK) },
             directory,
             dialer,
-            { livePage },
             englishClusterText,
             volume,
             activeCall = activeCall
@@ -1025,7 +1028,6 @@ class CallDialPageProviderTest {
                 recognizer = deadEndRecognizer,
                 directory = book,
                 dialer = dialer,
-                livePageFactory = { livePage },
                 copy = englishClusterText,
                 volumeSource = volume,
                 activeCall = activeCall
@@ -1046,17 +1048,17 @@ class CallDialPageProviderTest {
     fun `should take its header from the resolver`() = runTest {
         val testCopy = ClusterTextResolver { "[${it.name}]" }
         val pages = listOf(
-            CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer(), directory, dialer, { livePage }, testCopy, volume, activeCall = activeCall),
-            CallDialPageProvider(DialSeed.Favorites(listOf(anaMobile)), recognizer, directory, dialer, { livePage }, testCopy, volume, activeCall = activeCall),
-            CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer().apply { willHearNothing() }, directory, dialer, { livePage }, testCopy, volume, activeCall = activeCall).also {
+            CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer(), directory, dialer, testCopy, volume, activeCall = activeCall),
+            CallDialPageProvider(DialSeed.Favorites(listOf(anaMobile)), recognizer, directory, dialer, testCopy, volume, activeCall = activeCall),
+            CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer().apply { willHearNothing() }, directory, dialer, testCopy, volume, activeCall = activeCall).also {
                 backgroundScope.launch { it.work() }
                 runCurrent()
             },
-            CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer().apply { willHear("Nobody") }, MockContactDirectory(), dialer, { livePage }, testCopy, volume, activeCall = activeCall).also {
+            CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer().apply { willHear("Nobody") }, MockContactDirectory(), dialer, testCopy, volume, activeCall = activeCall).also {
                 backgroundScope.launch { it.work() }
                 runCurrent()
             },
-            CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer().apply { willFail(RecognitionFailure.NETWORK) }, directory, dialer, { livePage }, testCopy, volume, activeCall = activeCall).also {
+            CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer().apply { willFail(RecognitionFailure.NETWORK) }, directory, dialer, testCopy, volume, activeCall = activeCall).also {
                 backgroundScope.launch { it.work() }
                 runCurrent()
             },
@@ -1067,7 +1069,6 @@ class CallDialPageProviderTest {
                 object : CallDialer {
                     override suspend fun place(number: String): Boolean = CompletableDeferred<Boolean>().await()
                 },
-                { livePage },
                 testCopy,
                 volume,
                 activeCall = activeCall
@@ -1077,7 +1078,7 @@ class CallDialPageProviderTest {
                 it.onInput(FunctionId.SELECT)
                 runCurrent()
             },
-            CallDialPageProvider(DialSeed.Favorites(listOf(anaMobile)), recognizer, directory, MockCallDialer(succeeds = false), { livePage }, testCopy, volume, activeCall = activeCall).also {
+            CallDialPageProvider(DialSeed.Favorites(listOf(anaMobile)), recognizer, directory, MockCallDialer(succeeds = false), testCopy, volume, activeCall = activeCall).also {
                 backgroundScope.launch { it.work() }
                 runCurrent()
                 it.onInput(FunctionId.SELECT)
@@ -1094,10 +1095,10 @@ class CallDialPageProviderTest {
     @Test
     fun `should take the four lines of its faces from the resolver`() = runTest {
         val testCopy = ClusterTextResolver { "[${it.name}]" }
-        val listening = CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer(), directory, dialer, { livePage }, testCopy, volume, activeCall = activeCall)
+        val listening = CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer(), directory, dialer, testCopy, volume, activeCall = activeCall)
         assertEquals("[DIAL_SAY_A_NAME]", (listening.render(1) as ProjectionFrame.LiveScreen).contentTextLine1)
 
-        val noMatch = CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer().apply { willHear("Nobody") }, MockContactDirectory(), dialer, { livePage }, testCopy, volume, activeCall = activeCall).also {
+        val noMatch = CallDialPageProvider(DialSeed.Voice, MockSpeechRecognizer().apply { willHear("Nobody") }, MockContactDirectory(), dialer, testCopy, volume, activeCall = activeCall).also {
             backgroundScope.launch { it.work() }
             runCurrent()
         }
@@ -1110,7 +1111,6 @@ class CallDialPageProviderTest {
             object : CallDialer {
                 override suspend fun place(number: String): Boolean = CompletableDeferred<Boolean>().await()
             },
-            { livePage },
             testCopy,
             volume,
             activeCall = activeCall
@@ -1122,7 +1122,7 @@ class CallDialPageProviderTest {
         }
         assertEquals("[CALL_CALLING]", (placing.render(1) as ProjectionFrame.LiveScreen).contentTextLine1)
 
-        val notPlaced = CallDialPageProvider(DialSeed.Favorites(listOf(anaMobile)), recognizer, directory, MockCallDialer(succeeds = false), { livePage }, testCopy, volume, activeCall = activeCall).also {
+        val notPlaced = CallDialPageProvider(DialSeed.Favorites(listOf(anaMobile)), recognizer, directory, MockCallDialer(succeeds = false), testCopy, volume, activeCall = activeCall).also {
             backgroundScope.launch { it.work() }
             runCurrent()
             it.onInput(FunctionId.SELECT)
@@ -1144,7 +1144,7 @@ class CallDialPageProviderTest {
 
         for ((kind, expected) in kinds) {
             val target = CallTarget("Test", "123", kind)
-            val p = CallDialPageProvider(DialSeed.Favorites(listOf(target)), recognizer, directory, dialer, { livePage }, testCopy, volume, activeCall = activeCall)
+            val p = CallDialPageProvider(DialSeed.Favorites(listOf(target)), recognizer, directory, dialer, testCopy, volume, activeCall = activeCall)
             val frame = p.render(1) as ProjectionFrame.LiveScreen
             assertEquals(expected, frame.contentTextLine2)
         }
@@ -1168,7 +1168,7 @@ class CallDialPageProviderTest {
         val testCopy = ClusterTextResolver { "[${it.name}]" }
         for ((reason, line) in expected) {
             val rec = MockSpeechRecognizer().apply { willFail(reason) }
-            val p = CallDialPageProvider(DialSeed.Voice, rec, directory, dialer, { livePage }, testCopy, volume, activeCall = activeCall)
+            val p = CallDialPageProvider(DialSeed.Voice, rec, directory, dialer, testCopy, volume, activeCall = activeCall)
             backgroundScope.launch { p.work() }
             runCurrent()
 

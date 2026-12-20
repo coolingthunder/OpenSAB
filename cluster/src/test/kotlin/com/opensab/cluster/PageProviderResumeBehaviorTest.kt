@@ -92,7 +92,6 @@ class PageProviderResumeBehaviorTest {
             recognizer = MockSpeechRecognizer(),
             directory = MockContactDirectory(),
             dialer = MockCallDialer(),
-            livePageFactory = { StubPageProvider("stub", ProjectionFrame.RequestSabMode(1)) },
             copy = englishClusterText,
             activeCall = MutableStateFlow<CallInfo?>(null),
             volumeSource = null

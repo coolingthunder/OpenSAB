@@ -76,8 +76,6 @@ class AndroidGattTransport(
     @Volatile
     private var gatt: BluetoothGatt? = null
 
-    // region Connection lifecycle
-
     /**
      * Connects, negotiates the MTU and discovers services, leaving the transport ready for use.
      *
@@ -141,10 +139,6 @@ class AndroidGattTransport(
         gatt?.close()
         gatt = null
     }
-
-    // endregion
-
-    // region GATT operations
 
     override suspend fun requestMtu(mtu: Int): Result<Int> = runCatchingCancellable {
         operationQueue.execute("MTU request of $mtu") {
@@ -303,10 +297,6 @@ class AndroidGattTransport(
         }
     }
 
-    // endregion
-
-    // region Callback bridge
-
     private val gattCallback = object : BluetoothGattCallback() {
 
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
@@ -401,7 +391,6 @@ class AndroidGattTransport(
         }
     }
 
-    // endregion
 
     private fun requireGatt(): BluetoothGatt =
         gatt ?: throw BleDisconnectedException("No active GATT connection to ${device.address}")

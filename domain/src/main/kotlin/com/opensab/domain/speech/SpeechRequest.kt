@@ -26,6 +26,7 @@ enum class SpeechToken(val arity: Int) {
 
     /** {body} — the message read out loud */
     MESSAGE_READ(1),
+    MESSAGE_READ_SUMMARY(1),
 
     /** {sender, appName} — "Message from Carlos on WhatsApp. Shall I read it?" */
     MESSAGE_PROMPT(2),

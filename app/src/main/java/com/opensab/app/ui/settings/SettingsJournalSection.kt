@@ -34,6 +34,14 @@ internal fun JournalSection(
         title = stringResource(R.string.settings_category_journal),
         icon = Icons.Default.Folder
     ) {
+        SettingsSwitchItem(
+            title = stringResource(R.string.settings_journal_enabled_title),
+            subtitle = stringResource(R.string.settings_journal_enabled_desc),
+            checked = journal.enabled,
+            onCheckedChange = { checked ->
+                onIntent(SettingsUiIntent.SetSessionJournalEnabled(checked))
+            }
+        )
         JournalLimitSelector(
             journal = journal,
             onSelect = { mb -> onIntent(SettingsUiIntent.SetSessionLogLimit(mb)) }

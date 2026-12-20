@@ -1,0 +1,111 @@
+package com.opensab.domain.garage
+
+import java.net.IDN
+import java.net.URI
+import java.net.URISyntaxException
+import java.util.Locale
+
+/** Outcome of firing a [GarageAction] webhook. */
+sealed interface GarageTriggerResult {
+    data class Success(val httpCode: Int) : GarageTriggerResult
+    data class Failure(val reason: String, val httpCode: Int? = null) : GarageTriggerResult
+}
+
+/** Executes a rider-configured HTTP webhook. Pure contract; platform client lives in `:app`. */
+fun interface GarageWebhookClient {
+    suspend fun trigger(action: GarageAction, bearerToken: String?): GarageTriggerResult
+}
+
+/**
+ * Canonical `scheme://host[:port]` origin for a [GarageAction] URL.
+ *
+ * Used to bind stored Bearer tokens to a specific endpoint origin so editing an action to a
+ * different host, scheme, or port can never reuse credentials belonging to the previous origin.
+ */
+object GarageUrlOrigin {
+
+    private val ALLOWED_SCHEMES = setOf("http", "https")
+
+    fun of(rawUrl: String): String? {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) return null
+        val uri = try {
+            URI(trimmed)
+        } catch (_: URISyntaxException) {
+            return null
+        }
+        val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return null
+        if (scheme !in ALLOWED_SCHEMES) return null
+        val rawHost = uri.host?.takeIf { it.isNotBlank() } ?: return null
+        val host = if (rawHost.startsWith("[") && rawHost.endsWith("]")) {
+            rawHost.lowercase(Locale.ROOT)
+        } else {
+            runCatching { IDN.toASCII(rawHost) }.getOrNull()
+                ?.takeIf { it.isNotBlank() }
+                ?.lowercase(Locale.ROOT)
+                ?: return null
+        }
+        val defaultPort = if (scheme == "https") 443 else 80
+        val effectivePort = when (val port = uri.port) {
+            -1 -> defaultPort
+            in 1..65535 -> port
+            else -> return null
+        }
+        return if (effectivePort == defaultPort) {
+            "$scheme://$host"
+        } else {
+            "$scheme://$host:$effectivePort"
+        }
+    }
+}
+
+/**
+ * Encrypted storage for optional per-action Bearer tokens, keeping credentials out of plain
+ * `AppSettings` JSON and binding every secret to `(actionId, canonicalOrigin)`.
+ */
+interface GarageSecretStore {
+    /** Reads the token bound to ([actionId], canonical origin of [url]), or null if absent or invalid URL. */
+    fun getToken(actionId: String, url: String): String?
+
+    /** Stores or clears [token] bound to ([actionId], canonical origin of [url]). */
+    fun setToken(actionId: String, url: String, token: String?)
+
+    /** Removes the token bound to ([actionId], canonical origin of [url]). */
+    fun removeToken(actionId: String, url: String)
+
+    /** Removes every stored token for [actionId] across all origins (including any legacy unbound entry). */
+    fun removeAllForAction(actionId: String)
+}
+
+/** In-memory [GarageSecretStore] for JVM tests and harnesses. */
+class InMemoryGarageSecretStore : GarageSecretStore {
+    private val tokens = mutableMapOf<Pair<String, String>, String>()
+
+    override fun getToken(actionId: String, url: String): String? {
+        val origin = GarageUrlOrigin.of(url) ?: return null
+        return synchronized(tokens) { tokens[actionId to origin] }
+    }
+
+    override fun setToken(actionId: String, url: String, token: String?) {
+        val origin = GarageUrlOrigin.of(url) ?: return
+        val trimmed = token?.trim().orEmpty()
+        synchronized(tokens) {
+            if (trimmed.isEmpty()) {
+                tokens.remove(actionId to origin)
+            } else {
+                tokens[actionId to origin] = trimmed
+            }
+        }
+    }
+
+    override fun removeToken(actionId: String, url: String) {
+        val origin = GarageUrlOrigin.of(url) ?: return
+        synchronized(tokens) { tokens.remove(actionId to origin) }
+    }
+
+    override fun removeAllForAction(actionId: String) {
+        synchronized(tokens) {
+            tokens.keys.removeAll { it.first == actionId }
+        }
+    }
+}

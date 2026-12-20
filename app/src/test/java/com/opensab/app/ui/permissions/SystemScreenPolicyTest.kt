@@ -58,7 +58,7 @@ class SystemScreenPolicyTest {
             .filter { it.kind == PermissionKind.RUNTIME }
             .map { it.id }
 
-        assertEquals(8, runtimeIds.size)
+        assertEquals(9, runtimeIds.size)
         runtimeIds.forEach { id ->
             assertEquals(
                 "$id",

@@ -1,5 +1,7 @@
 package com.opensab.app.ui.permissions
 
+import com.opensab.app.ui.rides.PreciseLocationMemory
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
@@ -63,8 +65,14 @@ fun PermissionsRoute(
 
     ObserveAsEvents(viewModel.uiEvents) { event ->
         when (event) {
-            is PermissionsUiEvent.RequestRuntime ->
+            is PermissionsUiEvent.RequestRuntime -> {
+                // The precise-location prompt tells a final denial from never asking by this flag:
+                // asking here counts too, or its first tap would open a dialog the system skips.
+                if (Manifest.permission.ACCESS_FINE_LOCATION in event.permissions) {
+                    PreciseLocationMemory(context.applicationContext).asked = true
+                }
                 runtimeLauncher.launch(event.permissions.toTypedArray())
+            }
 
             is PermissionsUiEvent.OpenSystemScreen -> {
                 val intent = context.resolveSystemScreen(event.id)

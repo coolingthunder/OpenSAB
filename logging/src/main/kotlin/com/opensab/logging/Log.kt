@@ -6,10 +6,10 @@ import java.util.concurrent.atomic.AtomicReference
  * The one way code outside `ui/` logs. It has Timber's call shape and depends on nothing, so the
  * JVM modules can use it.
  *
- * Owned by `OpenSabApplication`, which installs the only sink once, in debuggable builds; a test
- * installs its own and uninstalls it in `finally`. With no sink every call is dropped, as Timber
- * does with no tree planted: a release build logs nothing, nor does a line written before
- * `Application.onCreate`.
+ * Owned by `OpenSabApplication`, which installs the only sink once in every build (for the
+ * on-device session journal, plus logcat in debuggable builds); a test installs its own and
+ * uninstalls it in `finally`. With no sink every call is dropped, as Timber does with no tree
+ * planted, including any line written before `Application.onCreate`.
  *
  * Any thread may log; each call reads the sink once, so the sink must be thread-safe. Nothing is
  * formatted or tagged here: `TimberLogSink` hands the arguments to Timber untouched.

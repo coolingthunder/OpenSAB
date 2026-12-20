@@ -1,5 +1,7 @@
 package com.opensab.domain.weather
 
+import com.opensab.domain.geo.GeoMath
+import com.opensab.domain.geo.LatLon
 import com.opensab.domain.settings.TemperatureUnit
 import com.opensab.logging.Log
 import kotlinx.coroutines.CoroutineScope
@@ -147,12 +149,10 @@ class DefaultWeatherSource(
             val lastPos = lastWeatherPosition
             val lastFetch = lastSuccessfulFetchAt
             if (lastPos != null && lastFetch != null) {
-                val distance = haversineDistanceKm(
-                    lastPos.latitude,
-                    lastPos.longitude,
-                    position.latitude,
-                    position.longitude
-                )
+                val distance = GeoMath.haversineMeters(
+                    LatLon(lastPos.latitude, lastPos.longitude),
+                    LatLon(position.latitude, position.longitude)
+                ) / 1_000.0
                 val elapsed = now - lastFetch
                 if (distance < displacementThresholdKm && elapsed < maxStationaryIntervalMs) {
                     Log.d(

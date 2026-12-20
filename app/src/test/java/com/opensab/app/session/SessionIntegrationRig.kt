@@ -1,5 +1,6 @@
 package com.opensab.app.session
 
+import com.opensab.app.source.ride.IdleRideRecorder
 import com.opensab.cluster.NoInterruptions
 import com.opensab.app.di.OrchestratorModule
 import com.opensab.domain.audio.NoAudioFocus
@@ -178,7 +179,38 @@ internal fun TestScope.sessionIntegrationRig(
         ),
         vehicleRepository = vehicleRepository,
         settingsRepository = FakeSettingsRepository(),
-        favoriteMediaRepository = InMemoryFavoriteMediaRepository()
+        favoriteMediaRepository = InMemoryFavoriteMediaRepository(),
+        messageAiCoordinator = com.opensab.cluster.ai.MessageAiCoordinator(
+            engine = com.opensab.domain.ai.NoOpLocalAiEngine,
+            settings = kotlinx.coroutines.flow.flowOf(com.opensab.domain.ai.AiSettings()),
+            currentMessage = messageSource.currentMessage,
+            canReply = messageSource.canReply,
+            fixedQuickReplies = kotlinx.coroutines.flow.MutableStateFlow(emptyList()),
+        ),
+        localAiEngine = com.opensab.domain.ai.NoOpLocalAiEngine,
+        rideRecorder = IdleRideRecorder.create(),
+        rideSink = IdleRideRecorder.sink,
+        crashDetectionParticipant = com.opensab.cluster.safety.CrashDetectionParticipant(
+            controller = com.opensab.cluster.safety.CrashAlertController(
+                smsSender = object : com.opensab.domain.message.SmsSender {
+                    override suspend fun send(recipientNumber: String, text: String) = true
+                },
+                cuePlayer = NoCuePlayer,
+                currentSettings = { com.opensab.domain.safety.CrashAlertSettings() },
+            ),
+            settings = kotlinx.coroutines.flow.flowOf(com.opensab.domain.safety.CrashAlertSettings()),
+            accelerometerSource = { kotlinx.coroutines.flow.emptyFlow() },
+        ),
+        garageGeofenceParticipant = com.opensab.cluster.garage.GarageGeofenceParticipant(
+            controller = com.opensab.cluster.garage.GaragePromptController(
+                webhookClient = { _, _ -> com.opensab.domain.garage.GarageTriggerResult.Success(200) },
+                secretStore = com.opensab.domain.garage.InMemoryGarageSecretStore(),
+                cuePlayer = NoCuePlayer,
+            ),
+            settings = kotlinx.coroutines.flow.flowOf(com.opensab.domain.garage.GarageSettings()),
+            locationGranted = kotlinx.coroutines.flow.MutableStateFlow(false),
+            positionSource = { kotlinx.coroutines.flow.emptyFlow() },
+        ),
     )
     return SessionIntegrationRig(pipeline, coordinator, participants, backgroundScope.coroutineContext, testScheduler)
 }

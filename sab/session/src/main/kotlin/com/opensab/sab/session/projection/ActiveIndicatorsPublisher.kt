@@ -77,11 +77,18 @@ class ActiveIndicatorsPublisher(
             } ?: return@withLock
 
             Log.d("Active indicators changed to 0x%02X (%s)", mask, active)
-            projected = screenProjector.updateActiveIndicators(mask)
-                .onFailure { Log.w(it, "Could not project active indicators 0x%02X", mask) }
-                .map { mask }
-                .getOrNull()
+            project(mask)
         }
+    }
+
+    /** Reasserts the current mask in the same write order as indicator changes. */
+    suspend fun refresh() = writeOrder.withLock { project(mask) }
+
+    private suspend fun project(mask: Int) {
+        projected = screenProjector.updateActiveIndicators(mask)
+            .onFailure { Log.w(it, "Could not project active indicators 0x%02X", mask) }
+            .map { mask }
+            .getOrNull()
     }
 
     /** Drops every indicator without writing to the cluster; used when the session ends. */

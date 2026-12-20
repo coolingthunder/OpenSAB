@@ -45,9 +45,9 @@ class CallNotificationDriver(private val bus: CallNotificationBus) {
     }
 
     object NoCallCommands : CallCommands {
-        override fun answer() = Unit
-        override fun reject() = Unit
-        override fun disconnect() = Unit
+        override fun answer() = false
+        override fun reject() = false
+        override fun disconnect() = false
     }
 }
 

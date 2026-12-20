@@ -24,10 +24,9 @@ data class DashboardUiState(
 
 sealed interface DashboardUiIntent {
     data object Disconnect : DashboardUiIntent
-    data object OpenSettings : DashboardUiIntent
 
     /** A tap on a mirrored zone, carrying the very press that zone stands for. */
-    data class MirrorAction(val functionId: FunctionId) : DashboardUiIntent
+    data class MirrorAction(val functionId: FunctionId, val renderToken: Long) : DashboardUiIntent
 
     /** The rider asking the cluster to hand the screen over. Never implicit. */
     data object RequestHandover : DashboardUiIntent
@@ -40,6 +39,5 @@ sealed interface DashboardUiIntent {
 sealed interface DashboardUiEvent {
     data object NavigateToScan : DashboardUiEvent
     data object NavigateToPermissions : DashboardUiEvent
-    data object NavigateToSettings : DashboardUiEvent
     data class ShowToast(@StringRes val messageResId: Int) : DashboardUiEvent
 }

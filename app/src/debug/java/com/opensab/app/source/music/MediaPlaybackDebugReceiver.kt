@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.opensab.domain.music.MediaControllerAdapter
+import com.opensab.logging.Log
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -11,7 +12,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import timber.log.Timber
 import javax.inject.Inject
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -41,7 +41,7 @@ class MediaPlaybackDebugReceiver : BroadcastReceiver() {
         } else {
             DEFAULT_HOLD_MS
         }
-        Timber.i("MediaPlaybackDebugReceiver: Received $action (pkg=$pkg, holdMs=$holdMs)")
+        Log.i("MediaPlaybackDebugReceiver: Received %s (pkg=%s, holdMs=%d)", action, pkg, holdMs)
 
         if (action == ACTION_ATTACH) {
             val pendingResult = goAsync()
@@ -51,7 +51,7 @@ class MediaPlaybackDebugReceiver : BroadcastReceiver() {
             scope.launch {
                 try {
                     mediaControllerAdapter.start(this)
-                    Timber.i("MediaPlaybackDebugReceiver: MediaControllerAdapter attached permanently until DETACH")
+                    Log.i("MediaPlaybackDebugReceiver: MediaControllerAdapter attached permanently until DETACH")
                 } finally {
                     pendingResult.finish()
                 }
@@ -64,7 +64,7 @@ class MediaPlaybackDebugReceiver : BroadcastReceiver() {
             attachedJob?.cancel()
             attachedJob = null
             mediaControllerAdapter.stop()
-            Timber.i("MediaPlaybackDebugReceiver: MediaControllerAdapter detached")
+            Log.i("MediaPlaybackDebugReceiver: MediaControllerAdapter detached")
             pendingResult.finish()
             return
         }

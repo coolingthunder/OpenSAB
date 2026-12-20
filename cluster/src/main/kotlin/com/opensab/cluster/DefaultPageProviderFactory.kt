@@ -1,5 +1,6 @@
 package com.opensab.cluster
 
+import com.opensab.cluster.ai.MessageSummaryLookup
 import com.opensab.cluster.call.CallDialPageProvider
 import com.opensab.cluster.call.CallMenuPageProvider
 import com.opensab.cluster.call.CallPageProvider
@@ -50,9 +51,9 @@ import kotlin.time.Duration
 /**
  * Pages that must keep one identity for the session are retained here; subpages are created fresh
  * on every request. The calls that are not obvious:
- * - one [CallPageProvider] shared by the carousel, the interrupt and the dialler's return, because
+ * - one [CallPageProvider] shared by the carousel and the interrupt, because
  *   `RINGING -> ACTIVE` hangs on reference equality; the same for [MessagePageProvider];
- * - [CallMenuPageProvider] retained so its cursor survives leaving and coming back;
+ * - fresh call and message menus to reload permissions and favorites;
  * - [WeatherPageProvider] fresh on every entrance, so the opening script is offered again and the
  *   cache is re-read;
  * - the reply page fresh on every dictation, so it always starts listening.
@@ -81,10 +82,11 @@ class DefaultPageProviderFactory(
     private val handlebarVolumeControl: StateFlow<Boolean>,
     private val inboundCallMode: Flow<InboundCallMode>,
     private val inboundMessageMode: Flow<InboundMessageMode>,
-    override val presentation: ClusterPresentation
+    override val presentation: ClusterPresentation,
+    private val replyQuickReplies: StateFlow<List<String>>,
+    private val summaryLookup: MessageSummaryLookup,
+    private val onChoosingStateChanged: (Boolean) -> Unit,
 ) : PageProviderFactory {
-
-    // --- Retained session instances ---
 
     private val callPageInstance: CallPageProvider by lazy {
         CallPageProvider(
@@ -95,13 +97,12 @@ class DefaultPageProviderFactory(
         )
     }
 
-    private val callMenuPageInstance: CallMenuPageProvider by lazy {
+    override fun callMenuPage(): CallMenuPageProvider =
         CallMenuPageProvider(
             access = callMenuAccess,
             dialPageFactory = { seed -> createCallDialPage(seed) },
             copy = presentation.text
         )
-    }
 
     private val messagePageInstance: MessagePageProvider by lazy {
         MessagePageProvider(
@@ -110,7 +111,8 @@ class DefaultPageProviderFactory(
             messageSource = messageSource,
             canReply = messageSource.canReply,
             volumeSource = volumeSource,
-            replyPageFactory = { createMessageReplyPage() }
+            replyPageFactory = { createMessageReplyPage() },
+            summaryLookup = summaryLookup,
         )
     }
 
@@ -124,13 +126,12 @@ class DefaultPageProviderFactory(
         )
     }
 
-    private val messageMenuPageInstance: MessageMenuPageProvider by lazy {
+    private fun createMessageMenuPage(): MessageMenuPageProvider =
         MessageMenuPageProvider(
             access = messageMenuAccess,
             selectContactPageFactory = { seed -> createMessageContactSelectPage(seed) },
             copy = presentation.text
         )
-    }
 
     private val liveNavPageInstance: NavigationPageProvider by lazy {
         NavigationPageProvider(
@@ -148,11 +149,7 @@ class DefaultPageProviderFactory(
         )
     }
 
-    // --- PageProviderFactory public contract implementation ---
-
     override fun callPage(): CallPageProvider = callPageInstance
-
-    override fun callMenuPage(): CallMenuPageProvider = callMenuPageInstance
 
     override fun createWeatherPage(): WeatherPageProvider =
         WeatherPageProvider(
@@ -179,7 +176,7 @@ class DefaultPageProviderFactory(
             currentMessage = messageSource.currentMessage,
             copy = presentation.text,
             musicLoadingPageFactory = { createMusicLoadingPage() },
-            messageMenuPageFactory = { messageMenuPageInstance },
+            messageMenuPageFactory = { createMessageMenuPage() },
             pageFactory = { item ->
                 when (item) {
                     RootMenuItem.MUSIC -> createMusicPage()
@@ -198,7 +195,7 @@ class DefaultPageProviderFactory(
                     RootMenuItem.MESSAGE -> messageEntryPage(
                         currentMessage = messageSource.currentMessage.value,
                         readPage = { messagePage() },
-                        menuPage = { messageMenuPageInstance }
+                        menuPage = { createMessageMenuPage() }
                     )
                 }
             }
@@ -219,15 +216,12 @@ class DefaultPageProviderFactory(
             )
         )
 
-    // --- Ephemeral and subpage creation methods ---
-
     internal fun createCallDialPage(seed: DialSeed): CallDialPageProvider =
         CallDialPageProvider(
             seed = seed,
             recognizer = speechRecognizer,
             directory = contactDirectory,
             dialer = callDialer,
-            livePageFactory = { callPage() },
             activeCall = callManager.activeCall,
             copy = presentation.text,
             volumeSource = volumeSource
@@ -260,8 +254,9 @@ class DefaultPageProviderFactory(
             messageSource = messageSource,
             sentLinger = sentLinger,
             copy = presentation.text,
-            quickReplies = quickReplies,
-            volumeSource = volumeSource
+            quickReplies = replyQuickReplies,
+            volumeSource = volumeSource,
+            onChoosingStateChanged = onChoosingStateChanged,
         )
 
     internal fun createNavVoiceSearchPage(): NavVoiceSearchPageProvider =

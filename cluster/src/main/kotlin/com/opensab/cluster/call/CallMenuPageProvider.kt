@@ -124,25 +124,16 @@ class CallMenuPageProvider(
      * It never completes on its own — [awaitCancellation] — because this page has no outcome to
      * navigate to: what ends it is the rider pressing something or leaving, and the engine cancelling
      * the job is exactly what "leaving" means here.
-     *
-     * **Known hole, measured and left alone:** this page is one instance per session, so `_gates`
-     * survives the unmount and the frame `BaseStateManager` renders right after remounting — before
-     * this coroutine is even dispatched — paints the gates of the *previous* mount. Shutting them
-     * from here does not close it: the reset would land at the same suspension point the fresh read
-     * does. Closing it properly needs a synchronous mount hook on `PageProvider`, which is an engine
-     * change and not this page's. In practice the stale value can only differ if the address book
-     * changed while the rider was away, since revoking a permission kills the process.
      */
-    override suspend fun work(): NavigationAction {
-        val before = _gates.value
+    override suspend fun work(): NavigationAction = try {
         val gates = runCatchingCancellable { access.gates() }.getOrDefault(CallMenuGates.CLOSED)
         _gates.value = gates
         Log.d("Call menu gates: %s", gates)
-        if (gates != before) {
-            _redraws.subscriptionCount.first { it > 0 }
-            _redraws.emit(Unit)
-        }
+        _redraws.subscriptionCount.first { it > 0 }
+        _redraws.emit(Unit)
         awaitCancellation()
+    } finally {
+        _gates.value = null
     }
 
     /**

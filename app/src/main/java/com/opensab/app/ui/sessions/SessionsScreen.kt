@@ -2,6 +2,7 @@ package com.opensab.app.ui.sessions
 
 import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -56,6 +57,8 @@ import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.unit.dp
 import com.opensab.app.R
 import com.opensab.app.theme.OpenSABTheme
+import com.opensab.app.ui.common.OpenSabShapes
+import com.opensab.app.ui.common.openSabBorder
 import com.opensab.logging.journal.SessionListing
 import com.opensab.logging.journal.SessionSummary
 import java.time.Instant
@@ -250,10 +253,12 @@ private fun SessionCard(
         modifier = modifier
             .fillMaxWidth()
             .then(clicks),
+        shape = OpenSabShapes.Card,
+        border = if (selected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else openSabBorder(),
         colors = if (selected) {
-            CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+            CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f))
         } else {
-            CardDefaults.cardColors()
+            CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
         }
     ) {
         Column(
@@ -348,7 +353,9 @@ private fun AttemptsCard(
         modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onToggle),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+        shape = OpenSabShapes.Card,
+        border = openSabBorder(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
     ) {
         Column(
             modifier = Modifier.padding(16.dp),

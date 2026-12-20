@@ -178,4 +178,27 @@ class AclBroadcastHandlerTest {
         assertEquals(listOf("start $mac RECEIVER"), launcher.calls)
         assertEquals(0L, testScheduler.currentTime)
     }
+
+    @Test
+    fun deviceNameIsRedactedFromLogs() = runTest {
+        val recorded = mutableListOf<String>()
+        val sink = object : com.opensab.logging.LogSink {
+            override fun log(priority: Int, t: Throwable?, message: String?, args: Array<out Any?>) {
+                if (message != null) {
+                    recorded += if (args.isEmpty()) message else String.format(message, *args)
+                }
+            }
+        }
+        com.opensab.logging.Log.install(sink)
+        try {
+            val secretDeviceName = "Maria Personal Headphones"
+            handlerOver(bootstrapper(backgroundScope, overlay = false))
+                .handle(AutoConnectEvaluator.ACTION_ACL_CONNECTED, secretDeviceName, mac)
+            assert(recorded.none { it.contains(secretDeviceName) }) {
+                "Bluetooth device name leaked into logs: $recorded"
+            }
+        } finally {
+            com.opensab.logging.Log.uninstall(sink)
+        }
+    }
 }

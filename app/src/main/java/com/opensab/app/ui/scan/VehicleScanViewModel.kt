@@ -152,9 +152,6 @@ class VehicleScanViewModel @Inject constructor(
             is VehicleScanUiIntent.DismissError -> {
                 updateState { copy(error = null) }
             }
-            is VehicleScanUiIntent.OpenSettings -> {
-                sendEvent(VehicleScanUiEvent.NavigateToSettings)
-            }
         }
     }
 

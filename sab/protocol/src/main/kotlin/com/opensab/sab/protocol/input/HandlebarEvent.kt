@@ -1,6 +1,7 @@
 package com.opensab.sab.protocol.input
 
 import com.opensab.sab.protocol.assignment.FunctionId
+import java.util.concurrent.atomic.AtomicLong
 
 /** Display mode of the instrument cluster. */
 enum class DashboardMode {
@@ -28,8 +29,17 @@ sealed interface HandlebarEvent {
     data class ButtonPressed(
         val functionId: FunctionId,
         val source: InputSource = InputSource.HANDLEBAR,
-        override val timestamp: Long = System.currentTimeMillis()
-    ) : HandlebarEvent
+        override val timestamp: Long = System.currentTimeMillis(),
+        val renderToken: Long? = null
+    ) : HandlebarEvent {
+        val sequence = nextSequence()
+
+        companion object {
+            /** Orders button creation and page mounts before either can queue asynchronous work. */
+            private val sequenceCounter = AtomicLong()
+            fun nextSequence(): Long = sequenceCounter.incrementAndGet()
+        }
+    }
 
     /** The cluster switched display mode (codes 9 and 10). */
     data class ModeChanged(

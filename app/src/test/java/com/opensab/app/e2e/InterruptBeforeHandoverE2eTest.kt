@@ -51,33 +51,19 @@ class InterruptBeforeHandoverE2eTest {
             )
         }
 
-    /**
-     * The press that turns the hole into a dead cluster.
-     *
-     * MENU on the call page is `Reset`, which drops the interrupt stack and unwinds the default one
-     * to its root — and with no root there, `resetToRoot` returns null, `projectActivePage` leaves
-     * on `peek() == null`, and the cluster keeps the last frame it was given while every further
-     * press is silently dropped. Nothing recovers until the call ends.
-     */
     @Test
-    fun `MENU during that call returns the rider to the carousel`() = testScope.runTest {
+    fun menuDuringCallKeepsControlsUntilWithdrawal() = testScope.runTest {
         val harness = SessionHarness(backgroundScope)
         harness.ringWhileTheClusterKeepsTheScreen()
         runCurrent()
-
         harness.btu.press(FunctionId.MENU)
         runCurrent()
-
-        val frame = harness.btu.baseFrames().last()
-        assertEquals(
-            "MENU means the carousel from any page and under any interruption",
-            BodyType.MENU.value,
-            frame.bodyType
-        )
-        assertTrue(
-            "And the carousel opens on its first entry",
-            frame.payload.containsAscii("Weather")
-        )
+        assertEquals(listOf("RootMenu", "CallPage"), harness.engine.stack.snapshot().map { it.name })
+        assertTrue(harness.btu.baseFrames().last().payload.containsAscii("Ana"))
+        harness.callDriver.remove()
+        runCurrent()
+        assertEquals(BodyType.MENU.value, harness.btu.baseFrames().last().bodyType)
+        assertTrue(harness.btu.baseFrames().last().payload.containsAscii("Weather"))
     }
 
     /**

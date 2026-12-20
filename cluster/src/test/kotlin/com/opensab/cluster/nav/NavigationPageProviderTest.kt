@@ -190,14 +190,16 @@ class NavigationPageProviderTest {
     }
 
     @Test
-    fun `mirror declares the same zones in standby, where every branch still acts`() {
+    fun `standby disables repeat maneuver`() {
         val navManager = RecordingNavigationManager()
         val volumeSource = RecordingVolumeSource()
         val provider = NavigationPageProvider(navManager.currentInstruction, englishClusterText, navManager, volumeSource)
 
         val mirror = provider.mirror()
         assertEquals("NavigationPage", mirror.pageName)
-        assertEquals(expectedActions, mirror.actions)
+        assertEquals(expectedActions.map {
+            if (it.functionId == FunctionId.SELECT) it.copy(enabled = false) else it
+        }, mirror.actions)
     }
 
     @Test

@@ -22,6 +22,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.seconds
 
@@ -132,10 +133,11 @@ class DefaultSessionPipeline(
             scope = scope,
             fallbacks = fallbacks,
             request = requestSabMode,
+            hasGranted = inputDispatcher::hasGrantedThisSession,
             assumeGranted = { inputDispatcher.assumeSabMode() }
         )
-        val watchdogJob = sabModeWatchdog.start(inputDispatcher.currentMode, scope) {
-            Log.w("Projection engine is running blind: frames are being acknowledged but the cluster is not showing them")
+        val watchdogJob = sabModeWatchdog.start(inputDispatcher.currentMode, scope, inputDispatcher::hasGrantedThisSession) {
+            Log.w("SAB_MODE handover timed out, blind projection active")
             onSabModeNotGranted()
         }
         link.watchdogJob.set(watchdogJob)
@@ -146,22 +148,21 @@ class DefaultSessionPipeline(
             while (isActive) {
                 delay(5.seconds)
                 if (transport.connectionState.value is BleConnectionState.Connected) {
-                    if (activeIndicatorsPublisher != null) {
-                        screenProjector.updateActiveIndicators(activeIndicatorsPublisher.mask)
-                    }
+                    activeIndicatorsPublisher?.refresh()
                 }
             }
         }
 
-        scope.launch {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
             transport.connectionState.collect { state ->
-                if (state is BleConnectionState.Disconnected && session.connected != null) {
+                if (state is BleConnectionState.Disconnected) {
                     Log.i("Spontaneous BLE disconnection detected, requesting session close")
                     session.requestClose(CloseReason.LINK_LOST)
                 }
             }
         }
 
+        check(transport.connectionState.value is BleConnectionState.Connected) { "BLE link lost during startup" }
         val connected = SabSessionState.Connected(vehicle = vehicle, session = securitySession)
         session.connected = connected
         Log.i("OpenSAB connected successfully to ${vehicle.displayName} ($macAddress)")

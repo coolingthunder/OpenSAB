@@ -69,6 +69,8 @@ class RecordingMusicManager : MusicManager {
         private set
     var playCalls = 0
         private set
+    var pauseCalls = 0
+        private set
 
     private var directTransportCalls = 0
 
@@ -85,7 +87,10 @@ class RecordingMusicManager : MusicManager {
         directTransportCalls++
     }
 
-    override fun pause() { directTransportCalls++ }
+    override fun pause() {
+        pauseCalls++
+        directTransportCalls++
+    }
 
     override fun togglePlayPause() { playPauseCalls++ }
 

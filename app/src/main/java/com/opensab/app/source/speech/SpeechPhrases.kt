@@ -45,6 +45,10 @@ fun SpeechToken.phrases(): SpeechPhrases = when (this) {
         both = R.string.speech_message_read,
         help = R.string.speech_message_read_help
     )
+    SpeechToken.MESSAGE_READ_SUMMARY -> SpeechPhrases(
+        both = R.string.speech_message_read_summary,
+        help = R.string.speech_message_read_help
+    )
     SpeechToken.MESSAGE_PROMPT -> SpeechPhrases(
         both = R.string.speech_message_prompt,
         help = R.string.speech_message_prompt_help

@@ -40,6 +40,9 @@ interface InputDispatcher {
     /** The mode the BTU last notified. Only a FunctionNotification changes it. */
     val currentMode: StateFlow<DashboardMode>
 
+    val hasGrantedThisSession: Boolean
+        get() = currentMode.value == DashboardMode.SAB_MODE
+
     /** What the engine projects by. Equal to [currentMode] unless [assumeSabMode] was called. */
     val screenGrant: StateFlow<ScreenGrant>
 
@@ -69,7 +72,7 @@ interface InputDispatcher {
      * cannot tell the two apart — which is what makes divergence between the app and the cluster
      * impossible by construction rather than by discipline.
      */
-    suspend fun injectMirrorPress(functionId: FunctionId): Result<Unit>
+    suspend fun injectMirrorPress(functionId: FunctionId, renderToken: Long? = null): Result<Unit>
 }
 
 class DefaultInputDispatcher(
@@ -93,6 +96,8 @@ class DefaultInputDispatcher(
 
     /** Whether a 0x09 arrived in this session. Guarded by [grantLock]. */
     private var grantedThisSession = false
+    override val hasGrantedThisSession: Boolean
+        get() = synchronized(grantLock) { grantedThisSession }
 
     private var listeningJob: Job? = null
 
@@ -216,7 +221,7 @@ class DefaultInputDispatcher(
      * because the failure it prevents — a frame written while the cluster paints the native
      * tachometer — is not observable from the app.
      */
-    override suspend fun injectMirrorPress(functionId: FunctionId): Result<Unit> {
+    override suspend fun injectMirrorPress(functionId: FunctionId, renderToken: Long?): Result<Unit> {
         if (_screenGrant.value == ScreenGrant.NONE) {
             Log.w("Refusing mirror press %s: the cluster has not granted SAB_MODE", functionId)
             return Result.failure(
@@ -226,7 +231,7 @@ class DefaultInputDispatcher(
             )
         }
         Log.d("Injecting mirror press %s", functionId)
-        _events.emit(HandlebarEvent.ButtonPressed(functionId, InputSource.MIRROR))
+        _events.emit(HandlebarEvent.ButtonPressed(functionId, InputSource.MIRROR, renderToken = renderToken))
         return Result.success(Unit)
     }
 }

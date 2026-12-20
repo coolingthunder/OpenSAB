@@ -1,5 +1,6 @@
 package com.opensab.cluster
 
+import kotlinx.coroutines.flow.flowOf
 import com.opensab.domain.audio.AudioFocusKind
 import com.opensab.domain.audio.RecordingAudioFocus
 import com.opensab.domain.settings.VoiceVerbosity
@@ -54,7 +55,7 @@ class PageVoiceVerbosityTest {
             audioFocus = focus,
             verbosity = { VoiceVerbosity.NONE },
             sessionScope = backgroundScope,
-            inCall = { false }
+            inCall = flowOf(false)
         )
 
         voice.say(listOf(header))
@@ -75,7 +76,7 @@ class PageVoiceVerbosityTest {
             audioFocus = focus,
             verbosity = { VoiceVerbosity.STANDARD },
             sessionScope = backgroundScope,
-            inCall = { false }
+            inCall = flowOf(false)
         )
 
         voice.say(listOf(header))
@@ -96,7 +97,7 @@ class PageVoiceVerbosityTest {
             audioFocus = focus,
             verbosity = { VoiceVerbosity.ADVANCED },
             sessionScope = backgroundScope,
-            inCall = { false }
+            inCall = flowOf(false)
         )
 
         voice.say(listOf(header))
@@ -121,7 +122,7 @@ class PageVoiceVerbosityTest {
             audioFocus = focus,
             verbosity = { currentMode },
             sessionScope = backgroundScope,
-            inCall = { false }
+            inCall = flowOf(false)
         )
 
         voice.say(listOf(header))
@@ -147,7 +148,7 @@ class PageVoiceVerbosityTest {
             audioFocus = focus,
             verbosity = { VoiceVerbosity.ADVANCED },
             sessionScope = backgroundScope,
-            inCall = { false }
+            inCall = flowOf(false)
         )
 
         val job = launch { voice.say(listOf(header)) }

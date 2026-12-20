@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Message
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
@@ -41,6 +40,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.opensab.app.R
+import com.opensab.app.ui.common.OpenSabShapes
+import com.opensab.app.ui.common.openSabBorder
 import com.opensab.cluster.mirror.MirrorAction
 import com.opensab.cluster.mirror.MirrorDelivery
 import com.opensab.cluster.mirror.MirrorPage
@@ -69,9 +70,10 @@ fun ClusterMirrorCard(
         modifier = modifier
             .fillMaxWidth()
             .semantics { contentDescription = cardDescription },
-        shape = RoundedCornerShape(16.dp),
+        shape = OpenSabShapes.Card,
+        border = openSabBorder(),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant
+            containerColor = MaterialTheme.colorScheme.surfaceContainer
         )
     ) {
         when (state) {
@@ -144,7 +146,8 @@ private fun ClusterOwnsScreenContent(
         Spacer(modifier = Modifier.height(14.dp))
         Button(
             onClick = onRequestHandover,
-            enabled = !handoverPending
+            enabled = !handoverPending,
+            shape = OpenSabShapes.Control
         ) {
             Text(
                 text = stringResource(
@@ -371,7 +374,7 @@ private fun ModalLayer(
     onAction: (FunctionId) -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = OpenSabShapes.Control,
         color = MaterialTheme.colorScheme.secondaryContainer,
         modifier = Modifier.fillMaxWidth()
     ) {

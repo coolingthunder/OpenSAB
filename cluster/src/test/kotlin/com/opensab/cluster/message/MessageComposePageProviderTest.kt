@@ -90,6 +90,37 @@ class MessageComposePageProviderTest {
     // -------------------------------------------------------------------------------------------
 
     @Test
+    fun remountDuringSendPopsWithoutRepeatingSms() = testScope.runTest {
+        val h = Harness()
+        h.smsSender.inFlight = kotlinx.coroutines.CompletableDeferred()
+        h.mount(backgroundScope)
+        runCurrent()
+        repeat(2) { h.page.onInput(FunctionId.SELECT) }
+        runCurrent()
+        assertEquals(1, h.smsSender.sendCount)
+        h.unmount()
+        runCurrent()
+        h.mount(backgroundScope)
+        runCurrent()
+        assertEquals(1, h.smsSender.sendCount)
+        assertEquals(NavigationAction.Pop, h.outcome)
+    }
+
+    @Test
+    fun choosingKeepsTheOriginalOptionsUntilSend() = testScope.runTest {
+        val h = Harness(quick = listOf("Yes", "No"))
+        h.mount(backgroundScope)
+        runCurrent()
+        h.page.onInput(FunctionId.SELECT)
+        h.quickReplies.value = emptyList()
+        h.page.onInput(FunctionId.NEXT)
+        assertEquals("No", h.menuScreen.contentTextLine1)
+        h.page.onInput(FunctionId.SELECT)
+        runCurrent()
+        assertEquals("No", h.smsSender.sentMessages.single().second)
+    }
+
+    @Test
     fun `listens when it mounts and emits LISTEN cue`() = testScope.runTest {
         val h = Harness()
         h.recognizer.willHear("On my way")

@@ -1,13 +1,9 @@
 package com.opensab.app.ui.settings
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -15,25 +11,21 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import com.opensab.app.R
 import com.opensab.domain.settings.AppSettings
 
 @Composable
-internal fun AboutSection(
+internal fun DiagnosticsSection(
     settings: AppSettings,
     verboseLogging: Boolean,
     onIntent: (SettingsUiIntent) -> Unit,
+    onResetKeys: () -> Unit,
     onResetDefaults: () -> Unit
 ) {
     SettingsCategory(
-        title = stringResource(R.string.settings_category_about),
-        icon = Icons.Default.Info
+        title = stringResource(R.string.settings_hub_advanced_title),
+        icon = Icons.Default.Tune
     ) {
         SettingsSwitchItem(
             title = stringResource(R.string.settings_verbose_logging_title),
@@ -59,31 +51,12 @@ internal fun AboutSection(
                 onIntent(SettingsUiIntent.UpdateSettings { it.copy(projectWithoutSabModeGrant = checked) })
             }
         )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Text(
-                    stringResource(R.string.settings_app_version_title),
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    stringResource(R.string.settings_app_version_desc),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Text(
-                stringResource(R.string.settings_clean_room_badge),
-                style = MaterialTheme.typography.labelMedium,
-                color = Color(0xFF4CAF50)
-            )
-        }
+        SettingsActionItem(
+            title = stringResource(R.string.settings_reset_keys_title),
+            subtitle = stringResource(R.string.settings_reset_keys_desc),
+            icon = Icons.Default.Key,
+            onClick = onResetKeys
+        )
         SettingsActionItem(
             title = stringResource(R.string.settings_reset_all_title),
             subtitle = stringResource(R.string.settings_reset_all_desc),
@@ -109,7 +82,10 @@ internal fun ResetDefaultsDialog(
                     onIntent(SettingsUiIntent.ResetSettingsToDefaults)
                     onDismiss()
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError,
+                )
             ) {
                 Text(stringResource(R.string.dialog_action_reset_all))
             }

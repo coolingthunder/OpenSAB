@@ -24,10 +24,11 @@ interface MessageSource {
     val canReply: StateFlow<Boolean>
 
     /**
+     * Only the latest handle for the notification captured on entry may receive the draft.
      * `false` is every way it can fail to happen, and the caller does one thing with all of them:
      * it says so. Nothing here throws (see [MessageReplyCommands]).
      */
-    suspend fun reply(text: String): Boolean
+    suspend fun reply(expectedKey: String?, text: String): Boolean
 
     /**
      * `@Back` / `@Menu`: give the screen back and keep the message unread. The bit stays lit and the

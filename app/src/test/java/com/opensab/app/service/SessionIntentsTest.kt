@@ -13,6 +13,22 @@ import org.junit.Test
 class SessionIntentsTest {
 
     @Test
+    fun staleIdleCannotStopNewStart() {
+        val foreground = SessionForeground()
+        foreground.start(1, "AA", null)
+        foreground.start(3, "BB", null)
+        assertEquals(false, foreground.canStop(2))
+        assertEquals(true, foreground.canStop(4))
+    }
+
+    @Test
+    fun duplicateStartKeepsConnectedText() {
+        val foreground = SessionForeground()
+        assertEquals(true, foreground.start(1, "aa", "AA"))
+        assertEquals(false, foreground.start(2, "BB", "AA"))
+    }
+
+    @Test
     fun `a start with a mac decodes to Start with its origin and start id`() {
         val command = SessionIntents.decode(
             action = SabConnectionService.ACTION_START_CONNECT,

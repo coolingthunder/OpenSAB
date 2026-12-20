@@ -90,8 +90,19 @@ class PageProviderFactoryIdentityTest {
         handlebarVolumeControl = volumeControlOn,
         inboundCallMode = callMode,
         inboundMessageMode = messageMode,
-        presentation = presentation
+        presentation = presentation,
+        replyQuickReplies = quickReplies,
+        summaryLookup = com.opensab.cluster.ai.NoOpMessageSummaryLookup,
+        onChoosingStateChanged = {},
     )
+
+    @Test
+    fun messageMenuReloadsGatesOnEveryEntry() {
+        val root = createFactory().createRootMenuPage()
+        repeat(3) { root.onInput(FunctionId.NEXT) }
+        fun enter() = (root.onInput(FunctionId.SELECT) as NavigationAction.Next).page
+        assertNotSame(enter(), enter())
+    }
 
     @Test
     fun callPageIsSingleSessionInstance() {
@@ -102,11 +113,11 @@ class PageProviderFactoryIdentityTest {
     }
 
     @Test
-    fun callMenuPageIsRetainedSessionInstance() {
+    fun callMenuReloadsGatesOnEveryEntry() {
         val factory = createFactory()
         val first = factory.callMenuPage()
         val second = factory.callMenuPage()
-        assertSame("callMenuPage must be a retained session instance (R-2)", first, second)
+        assertNotSame(first, second)
     }
 
     @Test
@@ -185,8 +196,11 @@ class PageProviderFactoryIdentityTest {
     @Test
     fun messageReplyPageIsFreshOnEveryAttempt() {
         val factory = createFactory()
-        val first = factory.createMessageReplyPage()
-        val second = factory.createMessageReplyPage()
+        messageSource.setMessage(MessageInfo("Alice", "Hello"))
+        messageSource.setCanReply(true)
+        val reader = factory.messagePage()
+        val first = (reader.onInput(FunctionId.SELECT) as NavigationAction.Next).page
+        val second = (reader.onInput(FunctionId.SELECT) as NavigationAction.Next).page
         assertNotSame("createMessageReplyPage must be fresh on every attempt to ensure ReplyState.Listening (R-5)", first, second)
     }
 }

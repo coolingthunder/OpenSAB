@@ -55,7 +55,8 @@ class MockMessageSource : MessageSource {
         _canReply.value = canReply
     }
 
-    override suspend fun reply(text: String): Boolean {
+    override suspend fun reply(expectedKey: String?, text: String): Boolean {
+        if (expectedKey != currentMessage.value?.notificationKey) return false
         replied += text
         if (replySuspends) awaitCancellation()
         return replySucceeds

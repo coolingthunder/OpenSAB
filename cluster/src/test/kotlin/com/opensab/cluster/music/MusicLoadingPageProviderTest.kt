@@ -53,6 +53,21 @@ class MusicLoadingPageProviderTest {
     )
 
     @Test
+    fun remountDoesNotRestartPlayback() = runTest {
+        val page = createProvider()
+        repeat(2) {
+            val job = launch { page.work() }
+            runCurrent()
+            job.cancel()
+            runCurrent()
+        }
+        musicState.value = MusicState(status = PlaybackStatus.PLAYING)
+        page.work()
+        createProvider().work()
+        assertEquals(1, musicManager.playCalls)
+    }
+
+    @Test
     fun renderProducesMusicLoadingFrameWithHeaderAndIcon() {
         val provider = createProvider()
         val frame = provider.render(requestId = 42)

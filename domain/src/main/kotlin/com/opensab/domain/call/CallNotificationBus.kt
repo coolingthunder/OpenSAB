@@ -19,7 +19,7 @@ import kotlinx.coroutines.flow.onSubscription
  * So the bus keeps that state and not the history that led to it: the newest
  * [CallNotificationEvent.Posted] of every live key. A `Posted` replaces the entry of its key, a
  * [CallNotificationEvent.Removed] drops it and [CallNotificationEvent.ListenerDisconnected] drops
- * them all. A new collector of [events] is handed those entries, in the order their newest posts
+ * them all. A new collector of [events] is handed those entries, in the order their keys first
  * arrived, and then every event posted after it subscribed, each exactly once.
  *
  * A window of past events is what this replaces, and it was wrong both ways. A call that ended an
@@ -44,7 +44,7 @@ class CallNotificationBus {
 
     private val lock = Any()
 
-    /** The newest post of every live key, in the order those posts arrived. Guarded by [lock]. */
+    /** The newest post of every live key, in first-seen key order. Guarded by [lock]. */
     private val live = LinkedHashMap<String, CallNotificationEvent.Posted>()
 
     /** The number of events posted so far. Guarded by [lock]. */
@@ -78,18 +78,22 @@ class CallNotificationBus {
 
     fun post(event: CallNotificationEvent) {
         synchronized(lock) {
-            when (event) {
+            val update = if (event is CallNotificationEvent.Posted &&
+                CallNotificationParser.liveStatus(event.notification) == null
+            ) {
+                CallNotificationEvent.Removed(event.notification.key)
+            } else {
+                event
+            }
+            when (update) {
                 is CallNotificationEvent.Posted -> {
-                    // Re-inserted so the order is that of the newest post, which is the order the
-                    // source would have seen them become current in.
-                    live.remove(event.notification.key)
-                    live[event.notification.key] = event
+                    live[update.notification.key] = update
                 }
-                is CallNotificationEvent.Removed -> live.remove(event.key)
+                is CallNotificationEvent.Removed -> live.remove(update.key)
                 CallNotificationEvent.ListenerDisconnected -> live.clear()
             }
             sequence++
-            stream.tryEmit(Stamped(sequence, event))
+            stream.tryEmit(Stamped(sequence, update))
         }
     }
 }

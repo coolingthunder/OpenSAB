@@ -584,18 +584,20 @@ class CallPageProviderTest {
         // Call accepted -> ACTIVE
         callFlow.value = firstCall.copy(status = CallStatus.ACTIVE)
         runCurrent()
-        assertEquals(1, spoken.size)
+        assertEquals(2, spoken.size)
+        assertEquals(emptyList<SpeechRequest>(), spoken.last())
 
         // Call ended -> null
         callFlow.value = null
         runCurrent()
-        assertEquals(1, spoken.size)
+        assertEquals(2, spoken.size)
+        assertEquals(emptyList<SpeechRequest>(), spoken.last())
 
         // Next call arrives -> rings again
         val secondCall = CallInfo(callerName = "Bob", callerNumber = "+456", status = CallStatus.RINGING)
         callFlow.value = secondCall
         runCurrent()
-        assertEquals(2, spoken.size)
-        assertEquals("Bob", (spoken[1].single().args.single() as SpeechArg.Text).value)
+        assertEquals(3, spoken.size)
+        assertEquals("Bob", (spoken[2].single().args.single() as SpeechArg.Text).value)
     }
 }

@@ -10,21 +10,24 @@ package com.opensab.domain.call
  */
 internal object CallNotificationParser {
 
-    /** @return the call to show, or `null` when this notification is not one. */
-    fun parse(notification: CallNotification): CallInfo? {
+    /** @return the call status to show, or `null` when this notification is not one. */
+    fun liveStatus(notification: CallNotification): CallStatus? {
         // A missed call is turned down here too: it arrives with `category=missed_call` and no
         // CallStyle at all.
         if (notification.template != CALL_STYLE_TEMPLATE) return null
         if (notification.category != CATEGORY_CALL) return null
 
-        val status = when (notification.callType) {
+        return when (notification.callType) {
             CALL_TYPE_INCOMING -> CallStatus.RINGING
             CALL_TYPE_ONGOING -> CallStatus.ACTIVE
             // Call screening is 3, and the rest are not states this template defines. Neither is
             // something to put in front of a rider at 90 km/h.
-            else -> return null
+            else -> null
         }
+    }
 
+    fun parse(notification: CallNotification): CallInfo? {
+        val status = liveStatus(notification) ?: return null
         val person = notification.personName?.clean()
         val title = notification.title?.clean()
 

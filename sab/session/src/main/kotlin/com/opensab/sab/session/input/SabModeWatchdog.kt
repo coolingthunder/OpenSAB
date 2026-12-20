@@ -35,11 +35,12 @@ class SabModeWatchdog(
     fun start(
         mode: StateFlow<DashboardMode>,
         scope: CoroutineScope,
+        hasGranted: () -> Boolean = { false },
         onNotGranted: () -> Unit
     ): Job = scope.launch {
         val wait = timeout()
         val granted = withTimeoutOrNull(wait) { mode.first { it == DashboardMode.SAB_MODE } }
-        if (granted == null) {
+        if (granted == null && !hasGranted()) {
             Log.w(
                 "BTU has NOT granted SAB_MODE %d ms after REQUEST_SAB_MODE: no 0x09 notification, cluster still owns the screen",
                 wait.inWholeMilliseconds

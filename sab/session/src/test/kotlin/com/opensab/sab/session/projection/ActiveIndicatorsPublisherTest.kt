@@ -56,6 +56,18 @@ class ActiveIndicatorsPublisherTest {
 
 
     @Test
+    fun refreshRepairsFailedMask() = testScope.runTest {
+        val projector = GatedIndicatorProjector()
+        val publisher = ActiveIndicatorsPublisher(projector)
+        projector.failNextWrite = true
+        publisher.set(ActiveIndicator.MUSIC, true)
+        publisher.refresh()
+        assertEquals(listOf(4), projector.masks)
+        publisher.set(ActiveIndicator.MUSIC, true)
+        assertEquals(listOf(4), projector.masks)
+    }
+
+    @Test
     fun combinesEveryIndicatorIntoASingleMask() = testScope.runTest {
         val transport = MockGattTransport()
         transport.connect()

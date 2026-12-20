@@ -1,5 +1,8 @@
 package com.opensab.domain.settings
 
+import com.opensab.domain.ai.AiSettings
+import com.opensab.domain.garage.GarageSettings
+import com.opensab.domain.safety.CrashAlertSettings
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -22,6 +25,7 @@ data class AppSettings(
 
     val favoriteMediaPackage: String? = null,
     val autoResumeMusicOnConnect: Boolean = false,
+    val autoPauseMusicOnDisconnect: Boolean = false,
     val handlebarVolumeControl: Boolean = true,
     val muteAction: MuteAction = MuteAction.PAUSE_MUSIC,
 
@@ -98,6 +102,9 @@ data class AppSettings(
     /** Normalized on read by [SessionLogLimit], never on write. */
     val sessionLogLimitMb: Int = SessionLogLimit.DEFAULT_MB,
 
+    /** Whether on-device session logging is active. Enabled by default in all builds. */
+    val sessionJournalEnabled: Boolean = true,
+
     /**
      * Developer switch, off unless the rider turns it on: while the cluster has not handed the
      * screen over in a session, every HU_MODE it notifies asks for it again. Read at session open.
@@ -108,7 +115,16 @@ data class AppSettings(
      * Developer switch, off unless the rider turns it on: when the cluster has not confirmed the
      * handover by the end of the opening window, frames are written anyway. Read at session open.
      */
-    val projectWithoutSabModeGrant: Boolean = false
+    val projectWithoutSabModeGrant: Boolean = false,
+    /** The ride log: whether each session records the ride, and how. */
+    val rides: RideSettings = RideSettings(),
+    val ai: AiSettings = AiSettings(),
+    /** Active inertial crash detection and emergency SOS countdown settings. */
+    val safety: CrashAlertSettings = CrashAlertSettings(),
+    /** Rider-configured garage / IoT webhook quick actions and geofences. */
+    val garage: GarageSettings = GarageSettings(),
+    /** Whether OpenSAB checks GitHub Releases automatically on startup when not riding. */
+    val autoCheckUpdates: Boolean = true,
 ) {
     constructor(interceptIncomingCalls: Boolean) : this(
         inboundCallMode = if (interceptIncomingCalls) InboundCallMode.ALERT else InboundCallMode.IGNORE

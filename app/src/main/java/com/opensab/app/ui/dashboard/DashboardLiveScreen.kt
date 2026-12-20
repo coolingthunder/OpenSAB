@@ -2,7 +2,10 @@ package com.opensab.app.ui.dashboard
 
 import android.content.res.Configuration
 import androidx.annotation.StringRes
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,7 +19,6 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PowerSettingsNew
@@ -40,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.unit.dp
@@ -48,8 +51,13 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import com.opensab.app.R
 import com.opensab.app.theme.OpenSABTheme
 import com.opensab.app.ui.common.ClusterBadge
+import com.opensab.app.ui.common.OpenSabCard
+import com.opensab.app.ui.common.OpenSabSectionHeader
+import com.opensab.app.ui.common.OpenSabShapes
+import com.opensab.app.ui.common.signalGreen
 import com.opensab.app.ui.common.toCardUi
 import com.opensab.app.ui.dashboard.mirror.ClusterMirrorCard
+import com.opensab.cluster.mirror.MirrorState
 import com.opensab.sab.session.ConnectionStep
 import com.opensab.sab.session.SabSessionState
 
@@ -57,7 +65,11 @@ import com.opensab.sab.session.SabSessionState
 fun DashboardLiveScreen(
     state: DashboardUiState,
     onIntent: (DashboardUiIntent) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** The ride log's chip: outside the mirror card, which is only what the cluster shows. */
+    rideChip: @Composable () -> Unit = {},
+    /** Self-updater banner, never shown while actively connected to the motorcycle. */
+    updateBanner: @Composable () -> Unit = {},
 ) {
     val connectedVehicle = state.activeVehicle
     val unknownValue = stringResource(R.string.value_not_available)
@@ -75,14 +87,15 @@ fun DashboardLiveScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                // Nothing here scrolls, so there is nothing to send under the bars: the screen just
-                // keeps clear of them. Scan spends its bottom inset on the list instead.
                 .safeDrawingPadding()
-                .padding(20.dp),
-            verticalArrangement = Arrangement.SpaceBetween
+                .padding(16.dp),
         ) {
-            Column {
-                // Top Header
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                val connectedGreen = MaterialTheme.colorScheme.signalGreen
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -92,9 +105,9 @@ fun DashboardLiveScreen(
                         Text(
                             text = connectedVehicle?.displayName
                                 ?: stringResource(R.string.dashboard_title),
-                            style = MaterialTheme.typography.headlineMedium,
+                            style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             text = stringResource(
@@ -102,25 +115,17 @@ fun DashboardLiveScreen(
                                 connectedVehicle?.toCardUi()?.seriesCode ?: unknownValue
                             ),
                             style = MaterialTheme.typography.bodyMedium,
-                            color = Color(0xFF4CAF50),
+                            color = connectedGreen,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { onIntent(DashboardUiIntent.OpenSettings) }) {
-                            Icon(
-                                imageVector = Icons.Default.Settings,
-                                contentDescription = stringResource(R.string.cd_settings),
-                                tint = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(4.dp))
                         Box(
                             modifier = Modifier
                                 .size(44.dp)
                                 .background(
-                                    color = Color(0xFF4CAF50).copy(alpha = 0.15f),
+                                    color = connectedGreen.copy(alpha = 0.15f),
                                     shape = CircleShape
                                 ),
                             contentAlignment = Alignment.Center
@@ -128,7 +133,7 @@ fun DashboardLiveScreen(
                             Icon(
                                 imageVector = Icons.Default.TwoWheeler,
                                 contentDescription = null,
-                                tint = Color(0xFF4CAF50)
+                                tint = connectedGreen
                             )
                         }
                     }
@@ -139,44 +144,36 @@ fun DashboardLiveScreen(
                 // backgrounded app shows the dashboard mid-reconnect, and it has to say so.
                 SessionProgressBanner(state.sessionState)
 
-                Spacer(modifier = Modifier.height(24.dp))
+                if (state.sessionState !is SabSessionState.Connected) {
+                    updateBanner()
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                rideChip()
+                Spacer(modifier = Modifier.height(12.dp))
 
                 // What the cluster is showing right now, and the zones that drive it. The engine
                 // owns that state; this only reads it.
                 ClusterMirrorCard(
                     state = state.mirrorState,
                     onAction = { functionId ->
-                        onIntent(DashboardUiIntent.MirrorAction(functionId))
+                        (state.mirrorState as? MirrorState.Projecting)?.let { page ->
+                            onIntent(DashboardUiIntent.MirrorAction(functionId, page.renderToken))
+                        }
                     },
                     onRequestHandover = { onIntent(DashboardUiIntent.RequestHandover) }
                 )
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
-                // Telemetry Card
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant
-                    )
-                ) {
-                    Column(modifier = Modifier.padding(18.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.Speed,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(R.string.dashboard_telemetry_title),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
+                OpenSabCard {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        OpenSabSectionHeader(
+                            title = stringResource(R.string.dashboard_telemetry_title),
+                            icon = Icons.Default.Speed,
+                        )
 
-                        Spacer(modifier = Modifier.height(14.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
 
                         // Every value falls back to the not-available marker rather than to a
                         // plausible default, which would be indistinguishable from real telemetry.
@@ -208,16 +205,9 @@ fun DashboardLiveScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
-                // Music Widget Card
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant
-                    )
-                ) {
+                OpenSabCard {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -227,19 +217,23 @@ fun DashboardLiveScreen(
                         Icon(
                             imageVector = Icons.Default.MusicNote,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary
+                            tint = MaterialTheme.colorScheme.primary
                         )
                         Spacer(modifier = Modifier.width(12.dp))
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = state.musicState.metadata.title.ifBlank { stringResource(R.string.dashboard_no_media_playing) },
                                 style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                             Text(
                                 text = state.musicState.metadata.artist.ifBlank { stringResource(R.string.dashboard_ready_to_project_audio) },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                             if (!state.mediaAccessGranted) {
                                 MediaAccessPrompt(
@@ -253,11 +247,13 @@ fun DashboardLiveScreen(
                 }
             }
 
-            // Disconnect Action Button
+            Spacer(modifier = Modifier.height(12.dp))
+
             OutlinedButton(
                 onClick = { onIntent(DashboardUiIntent.Disconnect) },
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().height(50.dp),
+                shape = OpenSabShapes.Control,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.50f)),
                 colors = ButtonDefaults.outlinedButtonColors(
                     contentColor = MaterialTheme.colorScheme.error
                 )
@@ -283,10 +279,10 @@ private fun SessionProgressBanner(sessionState: SabSessionState, modifier: Modif
         else -> return
     }
 
-    Spacer(modifier = Modifier.height(16.dp))
+    Spacer(modifier = Modifier.height(12.dp))
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = OpenSabShapes.Banner,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.secondaryContainer
         )

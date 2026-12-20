@@ -11,11 +11,14 @@
     <!-- BLE legacy permissions for Android 8 to 11 (API 26-30) -->
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
-    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />
 
-    <!-- Weather: the forecast comes from Open-Meteo over HTTPS, for the rider's coarse position.
-         ACCESS_FINE_LOCATION above is capped at API 30 and belongs to the legacy BLE scan, so it
-         does not cover this; a couple of kilometres is exact enough for a forecast anyway. -->
+    <!-- Precise location: the legacy BLE scan needs it up to API 30, and the ride log needs it on
+         every level to record the route while a session lives. It is not asked for in the
+         background: the foreground service's location type covers the recording. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+
+    <!-- Weather: the forecast comes from Open-Meteo over HTTPS, for the rider's coarse position;
+         a couple of kilometres is exact enough for a forecast. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 
@@ -63,6 +66,10 @@
 
     <!-- Allows starting activities from background/lockscreen when phone is locked in pocket (BAL exemption) -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+
+    <!-- Self-updater: launches the Android package installer for verified GitHub Releases APKs
+         only when the rider explicitly taps Install. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Hardware features -->
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="true" />

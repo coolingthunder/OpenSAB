@@ -68,6 +68,7 @@ internal fun PermissionId.titleRes(): Int = when (this) {
     PermissionId.DRAW_OVERLAYS -> R.string.permission_overlay_title
     PermissionId.NOTIFICATIONS -> R.string.permission_notifications_title
     PermissionId.LOCATION_WEATHER -> R.string.permission_location_weather_title
+    PermissionId.LOCATION_RIDES -> R.string.permission_location_rides_title
     PermissionId.LOCATION_SERVICES -> R.string.permission_location_services_title
     PermissionId.MICROPHONE -> R.string.permission_microphone_title
     PermissionId.CONTACTS -> R.string.permission_contacts_title
@@ -84,6 +85,7 @@ internal fun PermissionId.descriptionRes(): Int = when (this) {
     PermissionId.DRAW_OVERLAYS -> R.string.permission_overlay_desc
     PermissionId.NOTIFICATIONS -> R.string.permission_notifications_desc
     PermissionId.LOCATION_WEATHER -> R.string.permission_location_weather_desc
+    PermissionId.LOCATION_RIDES -> R.string.permission_location_rides_desc
     PermissionId.LOCATION_SERVICES -> R.string.permission_location_services_desc
     PermissionId.MICROPHONE -> R.string.permission_microphone_desc
     PermissionId.CONTACTS -> R.string.permission_contacts_desc

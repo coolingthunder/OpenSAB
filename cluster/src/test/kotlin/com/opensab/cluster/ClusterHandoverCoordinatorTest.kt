@@ -28,6 +28,7 @@ import com.opensab.sab.session.projection.DefaultControlPointGateway
 import com.opensab.sab.session.vehicle.KnownVehicle
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.async
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -111,6 +112,56 @@ class ClusterHandoverCoordinatorTest {
                 )
             }
         }
+    }
+
+    @Test
+    fun failedWriteCannotReplaceGrantedPage() = runTest {
+        val rig = createRig()
+        val transport = MockGattTransport()
+        rig.linkHolder.set(LiveSessionLink(createConnectedSession(transport), transport))
+        rig.inputDispatcher.assumeSabMode()
+        val page = MirrorPage(
+            pageName = "RootMenu",
+            title = "Weather",
+            lines = emptyList(),
+            accent = ColorId.ORANGE,
+            actions = emptyList()
+        )
+        rig.mirror.publishPage(page, emptyList())
+        val expected = rig.mirror.state.value
+        assertTrue(rig.coordinator.requestClusterHandover().isFailure)
+        assertEquals(expected, rig.mirror.state.value)
+    }
+
+    @Test
+    fun replacedLinkCannotExpireNewRequest() = runTest {
+        val rig = createRig()
+        val transport = MockGattTransport()
+        transport.connect()
+        armAcknowledgeReceipt(transport)
+        rig.gateway.start(transport, backgroundScope)
+        rig.linkHolder.set(LiveSessionLink(createConnectedSession(transport), transport))
+        rig.mirror.publishClusterOwnsScreen()
+        rig.coordinator.requestClusterHandover().getOrThrow()
+        rig.linkHolder.set(LiveSessionLink(createConnectedSession(transport), transport))
+        rig.mirror.markHandoverRequested()
+        advanceTimeBy(150.milliseconds)
+        assertEquals(MirrorState.ClusterOwnsScreen(handoverPending = true), rig.mirror.state.value)
+    }
+
+    @Test
+    fun closingSessionCancelsReceiptWait() = runTest {
+        val rig = createRig()
+        val transport = MockGattTransport()
+        transport.connect()
+        val session = createConnectedSession(transport)
+        rig.linkHolder.set(LiveSessionLink(session, transport))
+        rig.gateway.start(transport, backgroundScope)
+        val waiting = async { rig.coordinator.requestClusterHandover() }
+        runCurrent()
+        session.closeForTest(CloseReason.DISCONNECT)
+        runCurrent()
+        assertTrue(waiting.isCancelled)
     }
 
     @Test
@@ -211,7 +262,7 @@ class ClusterHandoverCoordinatorTest {
         advanceTimeBy(150.milliseconds)
         runCurrent()
 
-        assertEquals(MirrorState.Projecting(page = page), rig.mirror.state.value)
+        assertEquals(MirrorState.Projecting(page = page, renderToken = 1L), rig.mirror.state.value)
     }
 
     @Test
@@ -277,7 +328,7 @@ class ClusterHandoverCoordinatorTest {
             coordinator.requestClusterHandover()
             fail("cancellation must propagate")
         } catch (expected: CancellationException) {
-            assertEquals(MirrorState.ClusterOwnsScreen(handoverPending = true), mirror.state.value)
+            assertEquals(MirrorState.ClusterOwnsScreen(handoverPending = false), mirror.state.value)
         }
     }
 }

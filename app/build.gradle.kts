@@ -11,8 +11,8 @@ android {
     namespace = "com.opensab.app"
     defaultConfig {
         applicationId = "com.opensab"
-        versionCode = 3
-        versionName = "1.0.2"
+        versionCode = 4
+        versionName = "1.1.0"
     }
 
     // No dependency metadata block in the APK: it is encrypted with a key only Google holds, so
@@ -42,6 +42,10 @@ android {
             // R8 stays off: a release is the same bytecode that was verified on the bike.
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // Local AI native runtime targets ARM64 phones; keep debug multi-ABI for x86_64 emulators.
+            ndk {
+                abiFilters += listOf("arm64-v8a")
+            }
         }
     }
     buildFeatures {
@@ -54,6 +58,10 @@ android {
     lint {
       lintConfig = file("lint.xml")
     }
+}
+
+composeCompiler {
+  stabilityConfigurationFiles.add(layout.projectDirectory.file("compose-stability.conf"))
 }
 
 dependencies {
@@ -116,8 +124,16 @@ dependencies {
   implementation(libs.androidx.datastore.preferences)
   implementation(libs.kotlinx.serialization.json)
 
+  // Ride maps: vector render, offline .pmtiles, no account and no telemetry.
+  implementation(libs.maplibre.android)
+  implementation(libs.okhttp)
+
+  // Local on-device LLM inference (OpenSAB Assist .litertlm model, zero cloud).
+  implementation(libs.litertlm.android)
+
   // Local unit testing: JUnit4, Coroutines Test, Turbine
   testImplementation(libs.junit)
+  testImplementation(libs.mockwebserver)
   testImplementation(libs.kotlinx.coroutines.test)
   testImplementation(libs.turbine)
   testImplementation(testFixtures(project(":domain")))

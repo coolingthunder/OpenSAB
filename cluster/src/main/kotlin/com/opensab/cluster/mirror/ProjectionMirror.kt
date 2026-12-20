@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.update
  * `Projecting` the cluster never reached.
  */
 class ProjectionMirror {
+    private val renders = java.util.concurrent.atomic.AtomicLong()
 
     private val _state = MutableStateFlow<MirrorState>(MirrorState.Idle)
     val state: StateFlow<MirrorState> = _state.asStateFlow()
@@ -51,6 +52,16 @@ class ProjectionMirror {
      * [MirrorState.ClusterOwnsScreen.handoverPending] and hands the handover button back to the
      * rider.
      */
+    fun clearPendingHandover() {
+        _state.update { current ->
+            if (current is MirrorState.ClusterOwnsScreen && current.handoverPending) {
+                current.copy(handoverPending = false)
+            } else {
+                current
+            }
+        }
+    }
+
     fun publishHandoverDenied() {
         _state.value = MirrorState.ClusterOwnsScreen(handoverPending = false)
     }
@@ -66,7 +77,7 @@ class ProjectionMirror {
             if (current is MirrorState.ClusterOwnsScreen) {
                 MirrorState.ClusterOwnsScreen(handoverPending = false, grantOverdue = true)
             } else {
-                Log.d("Mirror overdue grant dropped: the cluster does not own the screen (state is %s)", current)
+                Log.d("Mirror overdue grant dropped: the cluster does not own the screen (state is %s)", current::class.simpleName)
                 current
             }
         }
@@ -93,7 +104,8 @@ class ProjectionMirror {
      * the indicators and the modal carry over: neither is torn down by projecting a page, and
      * `PopupManager.onRestoreBase` re-projects with the modal already dismissed.
      */
-    fun publishPage(page: MirrorPage, trail: List<String>) {
+    fun publishPage(page: MirrorPage, trail: List<String>): Long {
+        val token = renders.incrementAndGet()
         _state.update { current ->
             val previous = current as? MirrorState.Projecting
             MirrorState.Projecting(
@@ -101,14 +113,16 @@ class ProjectionMirror {
                 popUp = previous?.popUp,
                 trail = trail,
                 indicators = previous?.indicators ?: latestIndicators,
-                delivery = MirrorDelivery.InFlight
+                delivery = MirrorDelivery.InFlight,
+                renderToken = token
             )
         }
+        return token
     }
 
     /** Fate of the frame written for the page currently mounted. */
-    fun publishDelivery(delivery: MirrorDelivery) = updateProjecting("delivery") {
-        it.copy(delivery = delivery)
+    fun publishDelivery(renderToken: Long, delivery: MirrorDelivery) = updateProjecting("delivery") {
+        if (it.renderToken == renderToken) it.copy(delivery = delivery) else it
     }
 
     /** Raises the modal layer over the page, or drops it with `null`. */
@@ -136,7 +150,7 @@ class ProjectionMirror {
             if (current is MirrorState.Projecting) {
                 change(current)
             } else {
-                Log.d("Mirror %s dropped: no page is mounted (state is %s)", what, current)
+                Log.d("Mirror %s dropped: no page is mounted (state is %s)", what, current::class.simpleName)
                 current
             }
         }

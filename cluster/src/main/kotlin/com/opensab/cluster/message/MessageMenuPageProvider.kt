@@ -100,16 +100,15 @@ class MessageMenuPageProvider(
 
     override val invalidations: Flow<Unit> = _redraws.asSharedFlow()
 
-    override suspend fun work(): NavigationAction {
-        val before = _gates.value
+    override suspend fun work(): NavigationAction = try {
         val gates = runCatchingCancellable { access.gates() }.getOrDefault(MessageMenuGates.CLOSED)
         _gates.value = gates
         Log.d("Message menu gates: %s", gates)
-        if (gates != before) {
-            _redraws.subscriptionCount.first { it > 0 }
-            _redraws.emit(Unit)
-        }
+        _redraws.subscriptionCount.first { it > 0 }
+        _redraws.emit(Unit)
         awaitCancellation()
+    } finally {
+        _gates.value = null
     }
 
     /**

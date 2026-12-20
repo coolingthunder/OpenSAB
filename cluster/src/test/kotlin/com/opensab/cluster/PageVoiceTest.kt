@@ -1,5 +1,6 @@
 package com.opensab.cluster
 
+import kotlinx.coroutines.flow.flowOf
 import com.opensab.domain.audio.NoAudioFocus
 import com.opensab.domain.settings.VoiceVerbosity
 import com.opensab.domain.audio.AudioFocus
@@ -47,7 +48,7 @@ class PageVoiceTest {
     fun saysEveryRequestOfTheScriptInOrder() = runTest {
         val synthesizer = MockSpeechSynthesizer()
 
-        PageVoice(naming, synthesizer, sessionScope = backgroundScope, audioFocus = NoAudioFocus, verbosity = { VoiceVerbosity.STANDARD }, inCall = { false }).say(listOf(header, body))
+        PageVoice(naming, synthesizer, sessionScope = backgroundScope, audioFocus = NoAudioFocus, verbosity = { VoiceVerbosity.STANDARD }, inCall = flowOf(false)).say(listOf(header, body))
 
         assertEquals(
             listOf("said:WEATHER_FORECAST_MESSAGE", "said:MESSAGE_READ"),
@@ -63,7 +64,7 @@ class PageVoiceTest {
     fun leavesARequestWithoutALocaleOnTheSystemVoice() = runTest {
         val synthesizer = MockSpeechSynthesizer()
 
-        PageVoice(naming, synthesizer, sessionScope = backgroundScope, audioFocus = NoAudioFocus, verbosity = { VoiceVerbosity.STANDARD }, inCall = { false }).say(listOf(header))
+        PageVoice(naming, synthesizer, sessionScope = backgroundScope, audioFocus = NoAudioFocus, verbosity = { VoiceVerbosity.STANDARD }, inCall = flowOf(false)).say(listOf(header))
 
         assertNull(synthesizer.utterances.single().locale)
     }
@@ -77,7 +78,7 @@ class PageVoiceTest {
         val synthesizer = MockSpeechSynthesizer()
         val chinese = Locale.forLanguageTag("zh")
 
-        PageVoice(naming, synthesizer, sessionScope = backgroundScope, audioFocus = NoAudioFocus, verbosity = { VoiceVerbosity.STANDARD }, inCall = { false }).say(
+        PageVoice(naming, synthesizer, sessionScope = backgroundScope, audioFocus = NoAudioFocus, verbosity = { VoiceVerbosity.STANDARD }, inCall = flowOf(false)).say(
             listOf(
                 SpeechRequest(
                     SpeechToken.MESSAGE_READ,
@@ -96,7 +97,7 @@ class PageVoiceTest {
         val synthesizer = MockSpeechSynthesizer()
         val chinese = Locale.forLanguageTag("zh")
 
-        PageVoice(naming, synthesizer, sessionScope = backgroundScope, audioFocus = NoAudioFocus, verbosity = { VoiceVerbosity.STANDARD }, inCall = { false }).say(
+        PageVoice(naming, synthesizer, sessionScope = backgroundScope, audioFocus = NoAudioFocus, verbosity = { VoiceVerbosity.STANDARD }, inCall = flowOf(false)).say(
             listOf(
                 header,
                 SpeechRequest(
@@ -119,7 +120,7 @@ class PageVoiceTest {
         val synthesizer = MockSpeechSynthesizer()
         val resolver = SpeechTextResolver { "El tiempo en Vigo" }
 
-        PageVoice(resolver, synthesizer, sessionScope = backgroundScope, audioFocus = NoAudioFocus, verbosity = { VoiceVerbosity.STANDARD }, inCall = { false }).say(listOf(header))
+        PageVoice(resolver, synthesizer, sessionScope = backgroundScope, audioFocus = NoAudioFocus, verbosity = { VoiceVerbosity.STANDARD }, inCall = flowOf(false)).say(listOf(header))
 
         assertEquals("El tiempo en Vigo", synthesizer.utterances.single().text)
     }
@@ -132,7 +133,7 @@ class PageVoiceTest {
     fun speaksInTheSystemLanguage() = runTest {
         val synthesizer = MockSpeechSynthesizer()
 
-        PageVoice(naming, synthesizer, sessionScope = backgroundScope, audioFocus = NoAudioFocus, verbosity = { VoiceVerbosity.STANDARD }, inCall = { false }).say(listOf(header))
+        PageVoice(naming, synthesizer, sessionScope = backgroundScope, audioFocus = NoAudioFocus, verbosity = { VoiceVerbosity.STANDARD }, inCall = flowOf(false)).say(listOf(header))
 
         assertEquals(null, synthesizer.utterances.single().locale)
     }
@@ -141,7 +142,7 @@ class PageVoiceTest {
     fun anEmptyScriptSaysNothing() = runTest {
         val synthesizer = MockSpeechSynthesizer()
 
-        PageVoice(naming, synthesizer, sessionScope = backgroundScope, audioFocus = NoAudioFocus, verbosity = { VoiceVerbosity.STANDARD }, inCall = { false }).say(emptyList())
+        PageVoice(naming, synthesizer, sessionScope = backgroundScope, audioFocus = NoAudioFocus, verbosity = { VoiceVerbosity.STANDARD }, inCall = flowOf(false)).say(emptyList())
 
         assertTrue(synthesizer.utterances.isEmpty())
     }
@@ -153,7 +154,7 @@ class PageVoiceTest {
     @Test
     fun cancellingTheJobCutsTheVoiceMidScript() = runTest {
         val synthesizer = MockSpeechSynthesizer().apply { speaksUntilStopped = true }
-        val voice = PageVoice(naming, synthesizer, sessionScope = backgroundScope, audioFocus = NoAudioFocus, verbosity = { VoiceVerbosity.STANDARD }, inCall = { false })
+        val voice = PageVoice(naming, synthesizer, sessionScope = backgroundScope, audioFocus = NoAudioFocus, verbosity = { VoiceVerbosity.STANDARD }, inCall = flowOf(false))
 
         val job = launch { voice.say(listOf(header, body)) }
         runCurrent()
@@ -171,7 +172,7 @@ class PageVoiceTest {
     @Test
     fun cancellingIsNotSwallowed() = runTest {
         val synthesizer = MockSpeechSynthesizer().apply { speaksUntilStopped = true }
-        val voice = PageVoice(naming, synthesizer, sessionScope = backgroundScope, audioFocus = NoAudioFocus, verbosity = { VoiceVerbosity.STANDARD }, inCall = { false })
+        val voice = PageVoice(naming, synthesizer, sessionScope = backgroundScope, audioFocus = NoAudioFocus, verbosity = { VoiceVerbosity.STANDARD }, inCall = flowOf(false))
         var reached: Throwable? = null
 
         val job = launch {
@@ -211,7 +212,7 @@ class PageVoiceTest {
             sessionScope = backgroundScope,
             releaseDebounce = 500.milliseconds,
             verbosity = { VoiceVerbosity.STANDARD },
-            inCall = { false }
+            inCall = flowOf(false)
         )
 
         voice.say(listOf(header))
@@ -232,20 +233,20 @@ class PageVoiceTest {
     fun inCallSuppressesSpeechAndReleasesAnyPendingFocus() = runTest {
         val audioFocus = MockAudioFocus()
         val synthesizer = MockSpeechSynthesizer()
-        var inCallState = false
+        val inCallState = kotlinx.coroutines.flow.MutableStateFlow(false)
         val voice = PageVoice(
             resolver = naming,
             synthesizer = synthesizer,
             audioFocus = audioFocus,
             sessionScope = backgroundScope,
-            inCall = { inCallState },
+            inCall = inCallState,
             verbosity = { VoiceVerbosity.STANDARD }
         )
 
         voice.say(listOf(header))
         assertEquals(1, audioFocus.requestCount)
 
-        inCallState = true
+        inCallState.value = true
         voice.say(listOf(body))
         // Does not speak or request new focus, and pending lease is abandoned
         assertEquals(1, audioFocus.abandonCount)
@@ -262,7 +263,7 @@ class PageVoiceTest {
             audioFocus = audioFocus,
             sessionScope = backgroundScope,
             verbosity = { VoiceVerbosity.STANDARD },
-            inCall = { false }
+            inCall = flowOf(false)
         )
 
         voice.say(listOf(header))
@@ -287,7 +288,7 @@ class PageVoiceTest {
             sessionScope = backgroundScope,
             releaseDebounce = 500.milliseconds,
             verbosity = { VoiceVerbosity.STANDARD },
-            inCall = { false }
+            inCall = flowOf(false)
         )
 
         voice.say(listOf(header))

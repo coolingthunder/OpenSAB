@@ -104,6 +104,18 @@ internal fun MusicSection(
             }
         )
         SettingsSwitchItem(
+            title = stringResource(R.string.settings_auto_pause_title),
+            subtitle = stringResource(R.string.settings_auto_pause_desc),
+            checked = settings.autoPauseMusicOnDisconnect,
+            onCheckedChange = { checked ->
+                onIntent(SettingsUiIntent.UpdateSettings {
+                    it.copy(
+                        autoPauseMusicOnDisconnect = checked
+                    )
+                })
+            }
+        )
+        SettingsSwitchItem(
             title = stringResource(R.string.settings_handlebar_volume_title),
             subtitle = stringResource(R.string.settings_handlebar_volume_desc),
             checked = settings.handlebarVolumeControl,

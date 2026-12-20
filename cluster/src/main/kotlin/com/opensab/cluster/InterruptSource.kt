@@ -62,13 +62,12 @@ class CallInterruptSource(
     override val interrupting: Flow<PageProvider?> =
         combine(
             activeCall,
-            mode.onStart { emit(DEFAULT_MODE) }.distinctUntilChanged()
+            mode.distinctUntilChanged()
         ) { call, currentMode ->
             if (call.isLive && currentMode == InboundCallMode.ALERT) page else null
         }
 
     private companion object {
-        val DEFAULT_MODE = InboundCallMode.ALERT
 
         val CallInfo?.isLive: Boolean
             get() = this != null && (status == CallStatus.RINGING || status == CallStatus.ACTIVE)
@@ -97,7 +96,7 @@ class MessageInterruptSource(
     override val interrupting: Flow<PageProvider?> =
         combine(
             claimingScreen,
-            mode.onStart { emit(DEFAULT_MODE) }.distinctUntilChanged()
+            mode.distinctUntilChanged()
         ) { claiming, currentMode ->
             if (!claiming) {
                 null
@@ -109,10 +108,6 @@ class MessageInterruptSource(
                 }
             }
         }
-
-    private companion object {
-        val DEFAULT_MODE = InboundMessageMode.PROMPT
-    }
 }
 
 /**
@@ -139,3 +134,7 @@ internal class PriorityInterruptSource(private vararg val sources: InterruptSour
             claims.firstNotNullOfOrNull { it }
         }
 }
+
+/** Composes multiple [InterruptSource]s in descending priority order (first non-null wins). */
+fun combineInterruptSources(vararg sources: InterruptSource): InterruptSource =
+    PriorityInterruptSource(*sources)

@@ -24,3 +24,14 @@ object SessionIntents {
         }
     }
 }
+
+internal class SessionForeground {
+    private var latestStart = 0
+
+    fun start(startId: Int, requested: String, connected: String?): Boolean {
+        latestStart = maxOf(latestStart, startId)
+        return requested.equals(connected, ignoreCase = true)
+    }
+
+    fun canStop(startId: Int): Boolean = startId >= latestStart
+}

@@ -273,11 +273,28 @@ class SettingsViewModelTest {
     // region Session log
 
     @Test
-    fun theJournalSectionIsHiddenInRelease() = runTest {
+    fun theJournalSectionIsVisibleAndEnabledByDefaultInRelease() = runTest {
         val viewModel = createViewModel(isDebuggable = false)
         runCurrent()
 
-        assertNull(viewModel.uiState.value.journal)
+        assertEquals(
+            JournalSettingsUi(0L, 50, overLimit = false, enabled = true),
+            viewModel.uiState.value.journal
+        )
+        assertFalse(viewModel.uiState.value.verboseLogging)
+    }
+
+    @Test
+    fun togglingSessionJournalStoresIt() = runTest {
+        val settingsRepo = FakeSettingsRepository()
+        val viewModel = createViewModel(settingsRepository = settingsRepo, isDebuggable = false)
+        runCurrent()
+
+        viewModel.sendIntent(SettingsUiIntent.SetSessionJournalEnabled(false))
+        runCurrent()
+
+        assertFalse(settingsRepo.getSettings().sessionJournalEnabled)
+        assertEquals(false, viewModel.uiState.value.journal?.enabled)
     }
 
     @Test
@@ -287,7 +304,7 @@ class SettingsViewModelTest {
         runCurrent()
 
         assertEquals(
-            JournalSettingsUi(13_002_342, 50, overLimit = false),
+            JournalSettingsUi(13_002_342, 50, overLimit = false, enabled = true),
             viewModel.uiState.value.journal
         )
     }
@@ -304,7 +321,7 @@ class SettingsViewModelTest {
         runCurrent()
 
         assertEquals(
-            JournalSettingsUi(60L shl 20, 50, overLimit = true),
+            JournalSettingsUi(60L shl 20, 50, overLimit = true, enabled = true),
             viewModel.uiState.value.journal
         )
     }
@@ -355,9 +372,9 @@ class SettingsViewModelTest {
 
     @Test
     fun `should count the granted permissions against the ones that can be granted`() = runTest {
-        val viewModel = createViewModel(permissionStatusReader = readerWithThreeOfTwelveGranted())
+        val viewModel = createViewModel(permissionStatusReader = readerWithThreeOfThirteenGranted())
 
-        assertEquals(PermissionSummary(granted = 3, total = 12), viewModel.uiState.value.permissions)
+        assertEquals(PermissionSummary(granted = 3, total = 13), viewModel.uiState.value.permissions)
     }
 
     /** An `UNSUPPORTED` row leaves **both** numbers, not just the numerator. */
@@ -367,7 +384,7 @@ class SettingsViewModelTest {
         val allUnsupported = FakePermissionStatusReader(fallback = PermissionStatus.UNSUPPORTED)
         val viewModel = createViewModel(permissionStatusReader = allUnsupported)
 
-        assertEquals(13, entries.size)
+        assertEquals(14, entries.size)
         assertEquals(PermissionSummary(granted = 0, total = 0), viewModel.uiState.value.permissions)
     }
 
@@ -376,7 +393,7 @@ class SettingsViewModelTest {
         val reader = FakePermissionStatusReader(fallback = PermissionStatus.DENIED)
         val viewModel = createViewModel(permissionStatusReader = reader)
         assertEquals(
-            PermissionSummary(granted = 0, total = 13),
+            PermissionSummary(granted = 0, total = 14),
             viewModel.uiState.value.permissions
         )
 
@@ -384,7 +401,7 @@ class SettingsViewModelTest {
         viewModel.sendIntent(SettingsUiIntent.RefreshPermissions)
 
         assertEquals(
-            PermissionSummary(granted = 13, total = 13),
+            PermissionSummary(granted = 14, total = 14),
             viewModel.uiState.value.permissions
         )
     }
@@ -401,6 +418,17 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun `should ask to open the ride log settings`() = runTest {
+        val viewModel = createViewModel()
+
+        viewModel.uiEvents.test {
+            viewModel.sendIntent(SettingsUiIntent.OpenRideLog)
+
+            assertEquals(SettingsUiEvent.NavigateToRideLog, awaitItem())
+        }
+    }
+
+    @Test
     fun `should ask to open the cluster menu screen`() = runTest {
         val viewModel = createViewModel()
 
@@ -412,7 +440,7 @@ class SettingsViewModelTest {
     }
 
     /** Three granted, one impossible, nine still to go: 3 of 12 out of a thirteen-row catalogue. */
-    private fun readerWithThreeOfTwelveGranted() = FakePermissionStatusReader(
+    private fun readerWithThreeOfThirteenGranted() = FakePermissionStatusReader(
         statuses = mapOf(
             PermissionId.BLUETOOTH to PermissionStatus.GRANTED,
             PermissionId.BLUETOOTH_ENABLED to PermissionStatus.GRANTED,
@@ -690,7 +718,53 @@ class SettingsViewModelTest {
         libraryBrowser: MediaLibraryBrowser = FakeMediaLibraryBrowser(),
         sabSessions: SabSessions = object : SabSessions {
             override val state = MutableStateFlow<SabSessionState>(SabSessionState.Disconnected)
-        }
+        },
+        localModelStore: com.opensab.app.source.ai.LocalModelStore = com.opensab.app.source.ai.LocalModelStore(
+            java.nio.file.Files.createTempDirectory("opensab-ai-test").toFile(),
+            minValidBytes = 16L,
+        ),
+        localAiEngine: com.opensab.domain.ai.LocalAiEngine = com.opensab.domain.ai.NoOpLocalAiEngine,
+        deviceAiHardwareReader: com.opensab.app.source.ai.DeviceAiHardwareReader = com.opensab.app.source.ai.DeviceAiHardwareReader {
+            com.opensab.domain.ai.DeviceAiHardware(8_000_000_000L, 20_000_000_000L, isArm64 = true)
+        },
+        localModelDownloader: com.opensab.app.source.ai.LocalModelDownloader = com.opensab.app.source.ai.LocalModelDownloader(
+            localModelStore,
+            com.opensab.app.source.ai.LocalModelDownloader.defaultClient(),
+        ),
+        modelCatalogRepository: com.opensab.domain.ai.ModelCatalogRepository = object : com.opensab.domain.ai.ModelCatalogRepository {
+            override suspend fun resolveLatest() = com.opensab.domain.ai.AiModelCatalog.ASSIST_MODEL
+        },
+        crashAlertController: com.opensab.cluster.safety.CrashAlertController = com.opensab.cluster.safety.CrashAlertController(
+            smsSender = object : com.opensab.domain.message.SmsSender {
+                override suspend fun send(recipientNumber: String, text: String) = true
+            },
+            cuePlayer = com.opensab.domain.audio.NoCuePlayer,
+            currentSettings = { com.opensab.domain.safety.CrashAlertSettings() },
+        ),
+        garageWebhookClient: com.opensab.domain.garage.GarageWebhookClient = com.opensab.domain.garage.GarageWebhookClient { _, _ ->
+            com.opensab.domain.garage.GarageTriggerResult.Success(200)
+        },
+        garageSecretStore: com.opensab.domain.garage.GarageSecretStore = com.opensab.domain.garage.InMemoryGarageSecretStore(),
+        garagePromptController: com.opensab.cluster.garage.GaragePromptController = com.opensab.cluster.garage.GaragePromptController(
+            webhookClient = garageWebhookClient,
+            secretStore = garageSecretStore,
+            cuePlayer = com.opensab.domain.audio.NoCuePlayer,
+        ),
+        appUpdateController: com.opensab.app.source.update.AppUpdateController = com.opensab.app.source.update.AppUpdateController(
+            repository = object : com.opensab.domain.update.AppUpdateRepository {
+                override suspend fun checkForUpdate() = Result.success(null)
+            },
+            downloader = object : com.opensab.domain.update.AppUpdateDownloader {
+                override suspend fun download(
+                    release: com.opensab.domain.update.AppReleaseInfo,
+                    onProgress: (Long, Long) -> Unit,
+                    onVerifying: () -> Unit,
+                ) = Result.failure<File>(UnsupportedOperationException())
+            },
+            settingsRepository = settingsRepository,
+            installedVersion = com.opensab.domain.update.AppVersion(1, 0, 2),
+            scope = backgroundScope,
+        ),
     ): SettingsViewModel {
         val reader = FakeJournalReader(usage)
         backgroundScope.launch(mainDispatcherRule.testDispatcher) {
@@ -709,7 +783,17 @@ class SettingsViewModelTest {
                 isDebuggable = isDebuggable,
                 mediaControllerAdapter = mediaControllerAdapter,
                 libraryBrowser = libraryBrowser,
-                sabSessions = sabSessions
+                sabSessions = sabSessions,
+                localModelStore = localModelStore,
+                localAiEngine = localAiEngine,
+                deviceAiHardwareReader = deviceAiHardwareReader,
+                localModelDownloader = localModelDownloader,
+                modelCatalogRepository = modelCatalogRepository,
+                crashAlertController = crashAlertController,
+                garageWebhookClient = garageWebhookClient,
+                garageSecretStore = garageSecretStore,
+                garagePromptController = garagePromptController,
+                appUpdateController = appUpdateController,
             )
         ).also { viewModel ->
             backgroundScope.launch(mainDispatcherRule.testDispatcher) { viewModel.uiState.collect {} }
@@ -754,5 +838,516 @@ class SettingsViewModelTest {
         val viewModel = createViewModel(settingsRepository = settingsRepo)
         viewModel.sendIntent(SettingsUiIntent.UpdateSettings { it.copy(muteAction = MuteAction.MUTE_ALL) })
         assertEquals(MuteAction.MUTE_ALL, viewModel.uiState.value.settings.muteAction)
+    }
+
+    @Test
+    fun deleteAiModelUnloadsEngineDeletesFileAndDisablesAiSetting() = runTest {
+        val root = java.nio.file.Files.createTempDirectory("opensab-ai-del").toFile()
+        val store = com.opensab.app.source.ai.LocalModelStore(
+            directory = root,
+            minValidBytes = 16L,
+            ioDispatcher = mainDispatcherRule.testDispatcher,
+        )
+        val zipPayload = ByteArray(32) { 1 }.apply {
+            this[0] = 0x50
+            this[1] = 0x4B
+            this[2] = 0x03
+            this[3] = 0x04
+        }
+        store.importFrom("gemma.task") { java.io.ByteArrayInputStream(zipPayload) }
+        val engine = com.opensab.domain.ai.FakeLocalAiEngine(
+            initialState = com.opensab.domain.ai.AiModelState.Installed("gemma.task", 32L)
+        )
+        val settingsRepo = FakeSettingsRepository(
+            AppSettings(ai = com.opensab.domain.ai.AiSettings(enabled = true))
+        )
+        val viewModel = createViewModel(
+            settingsRepository = settingsRepo,
+            localModelStore = store,
+            localAiEngine = engine,
+        )
+        runCurrent()
+        assertTrue(viewModel.uiState.value.aiModelState is com.opensab.domain.ai.AiModelState.Installed)
+
+        viewModel.sendIntent(SettingsUiIntent.DeleteAiModel)
+        runCurrent()
+
+        assertEquals(1, engine.unloadRequests)
+        assertFalse(settingsRepo.getSettings().ai.enabled)
+        assertEquals(com.opensab.domain.ai.AiModelState.NotInstalled, store.state.value)
+        root.deleteRecursively()
+    }
+
+    @Test
+    fun simulateAndCancelCrashAlertUpdatesUiStateWithoutSendingSms() = runTest {
+        var smsSent = 0
+        val controller = com.opensab.cluster.safety.CrashAlertController(
+            smsSender = object : com.opensab.domain.message.SmsSender {
+                override suspend fun send(recipientNumber: String, text: String): Boolean {
+                    smsSent++
+                    return true
+                }
+            },
+            cuePlayer = com.opensab.domain.audio.NoCuePlayer,
+            currentSettings = { com.opensab.domain.safety.CrashAlertSettings(countdownSeconds = 15) },
+        )
+        val viewModel = createViewModel(crashAlertController = controller)
+
+        viewModel.sendIntent(SettingsUiIntent.SimulateCrashAlert)
+        runCurrent()
+        assertEquals(
+            com.opensab.cluster.safety.CrashAlertState.Countdown(15, isSimulation = true),
+            viewModel.uiState.value.crashAlertState,
+        )
+
+        viewModel.sendIntent(SettingsUiIntent.CancelCrashAlert)
+        runCurrent()
+        assertEquals(
+            com.opensab.cluster.safety.CrashAlertState.Idle,
+            viewModel.uiState.value.crashAlertState,
+        )
+        assertEquals(0, smsSent)
+    }
+
+    @Test
+    fun saveTestAndDeleteGarageActionPersistsSettingsAndEncryptedToken() = runTest {
+        val settingsRepo = FakeSettingsRepository()
+        val secretStore = com.opensab.domain.garage.InMemoryGarageSecretStore()
+        var testedToken: String? = null
+        val viewModel = createViewModel(
+            settingsRepository = settingsRepo,
+            garageWebhookClient = { _, token ->
+                testedToken = token
+                com.opensab.domain.garage.GarageTriggerResult.Success(200)
+            },
+            garageSecretStore = secretStore,
+        )
+        val action = com.opensab.domain.garage.GarageAction(
+            id = "home-1",
+            name = "Casa",
+            url = "https://ha.local/api/webhook/garage",
+        )
+
+        viewModel.uiEvents.test {
+            viewModel.sendIntent(SettingsUiIntent.SaveGarageAction(action, "secret-xyz"))
+            runCurrent()
+            assertEquals(SettingsUiEvent.ShowToast(R.string.settings_garage_saved_toast), awaitItem())
+            assertEquals(listOf(action), settingsRepo.getSettings().garage.actions)
+            assertEquals("secret-xyz", secretStore.getToken("home-1", action.url))
+
+            viewModel.sendIntent(SettingsUiIntent.TestGarageAction(action))
+            runCurrent()
+            assertEquals(SettingsUiEvent.ShowToast(R.string.settings_garage_test_success), awaitItem())
+            assertEquals("secret-xyz", testedToken)
+
+            viewModel.sendIntent(SettingsUiIntent.DeleteGarageAction("home-1"))
+            runCurrent()
+            assertEquals(SettingsUiEvent.ShowToast(R.string.settings_garage_deleted_toast), awaitItem())
+            cancelAndIgnoreRemainingEvents()
+        }
+        assertTrue(settingsRepo.getSettings().garage.actions.isEmpty())
+        assertNull(secretStore.getToken("home-1", action.url))
+    }
+
+    @Test
+    fun editingGarageActionUpdatesInPlaceAndResetToDefaultsPurgesGarageTokens() = runTest {
+        val settingsRepo = FakeSettingsRepository()
+        val secretStore = com.opensab.domain.garage.InMemoryGarageSecretStore()
+        val viewModel = createViewModel(
+            settingsRepository = settingsRepo,
+            garageSecretStore = secretStore,
+        )
+        val first = com.opensab.domain.garage.GarageAction(id = "g1", name = "Gate", url = "https://ha.local/1")
+        val second = com.opensab.domain.garage.GarageAction(id = "g2", name = "Door", url = "https://ha.local/2")
+
+        viewModel.sendIntent(SettingsUiIntent.SaveGarageAction(first, "tok-1"))
+        viewModel.sendIntent(SettingsUiIntent.SaveGarageAction(second, "tok-2"))
+        runCurrent()
+
+        val editedFirst = first.copy(name = "Main Gate")
+        viewModel.sendIntent(SettingsUiIntent.SaveGarageAction(editedFirst, null))
+        runCurrent()
+
+        assertEquals(
+            "Editing an existing action must preserve list order",
+            listOf("g1", "g2"),
+            settingsRepo.getSettings().garage.actions.map { it.id },
+        )
+        assertEquals("Main Gate", settingsRepo.getSettings().garage.actions.first().name)
+        assertEquals("tok-1", secretStore.getToken("g1", editedFirst.url))
+
+        viewModel.sendIntent(SettingsUiIntent.ResetSettingsToDefaults)
+        runCurrent()
+        assertTrue(settingsRepo.getSettings().garage.actions.isEmpty())
+        assertNull("Resetting settings must purge stored garage tokens", secretStore.getToken("g1", first.url))
+        assertNull("Resetting settings must purge stored garage tokens", secretStore.getToken("g2", second.url))
+    }
+
+    @Test
+    fun concurrentGarageTestCancelsPreviousAndClearsTestingStateCleanly() = runTest {
+        val gate1 = kotlinx.coroutines.CompletableDeferred<com.opensab.domain.garage.GarageTriggerResult>()
+        val gate2 = kotlinx.coroutines.CompletableDeferred<com.opensab.domain.garage.GarageTriggerResult>()
+        val a1 = com.opensab.domain.garage.GarageAction(id = "g1", name = "Gate 1", url = "https://ha.local/1")
+        val a2 = com.opensab.domain.garage.GarageAction(id = "g2", name = "Gate 2", url = "https://ha.local/2")
+        val viewModel = createViewModel(
+            settingsRepository = FakeSettingsRepository(
+                AppSettings(garage = com.opensab.domain.garage.GarageSettings(actions = listOf(a1, a2)))
+            ),
+            garageWebhookClient = { action, _ ->
+                if (action.id == "g1") gate1.await() else gate2.await()
+            },
+        )
+
+        viewModel.sendIntent(SettingsUiIntent.TestGarageAction(a1))
+        runCurrent()
+        assertEquals("g1", viewModel.uiState.value.garageTestingActionId)
+
+        viewModel.sendIntent(SettingsUiIntent.TestGarageAction(a2))
+        runCurrent()
+        assertEquals("g2", viewModel.uiState.value.garageTestingActionId)
+
+        // Completing the cancelled first gate must not prematurely clear testing state for g2.
+        gate1.complete(com.opensab.domain.garage.GarageTriggerResult.Success(200))
+        runCurrent()
+        assertEquals("g2", viewModel.uiState.value.garageTestingActionId)
+
+        gate2.complete(com.opensab.domain.garage.GarageTriggerResult.Success(200))
+        runCurrent()
+        assertNull(viewModel.uiState.value.garageTestingActionId)
+    }
+
+    @Test
+    fun overlappingGarageTestForSameActionIdDoesNotClearActiveTestingState() = runTest {
+        val firstStarted = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val firstUnwindGate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val secondGate = kotlinx.coroutines.CompletableDeferred<com.opensab.domain.garage.GarageTriggerResult>()
+        var invocation = 0
+        val sameAction = com.opensab.domain.garage.GarageAction(id = "g1", name = "Gate 1", url = "https://ha.local/1")
+        val viewModel = createViewModel(
+            settingsRepository = FakeSettingsRepository(
+                AppSettings(garage = com.opensab.domain.garage.GarageSettings(actions = listOf(sameAction)))
+            ),
+            garageWebhookClient = { _, _ ->
+                if (++invocation == 1) {
+                    firstStarted.complete(Unit)
+                    try {
+                        kotlinx.coroutines.awaitCancellation()
+                    } finally {
+                        // Simulate cancellation unwinding on another thread after the second run starts.
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                            firstUnwindGate.await()
+                        }
+                    }
+                } else {
+                    secondGate.await()
+                }
+            },
+        )
+
+        viewModel.sendIntent(SettingsUiIntent.TestGarageAction(sameAction))
+        runCurrent()
+        firstStarted.await()
+        assertEquals("g1", viewModel.uiState.value.garageTestingActionId)
+
+        // Second click on the exact same action ID cancels the first run and starts a new one.
+        viewModel.sendIntent(SettingsUiIntent.TestGarageAction(sameAction))
+        runCurrent()
+        assertEquals("g1", viewModel.uiState.value.garageTestingActionId)
+
+        // Now let the cancelled first run finish unwinding its finally block: it must NOT clear run 2's state.
+        firstUnwindGate.complete(Unit)
+        runCurrent()
+        assertEquals(
+            "Cancelled first run for the same action ID must not clear the second run's testing state",
+            "g1",
+            viewModel.uiState.value.garageTestingActionId,
+        )
+
+        secondGate.complete(com.opensab.domain.garage.GarageTriggerResult.Success(200))
+        runCurrent()
+        assertNull(viewModel.uiState.value.garageTestingActionId)
+    }
+
+    @Test
+    fun saveGarageActionToStringRedactsBearerToken() {
+        val action = com.opensab.domain.garage.GarageAction(
+            id = "g1",
+            name = "Home",
+            url = "https://ha.local/webhook",
+        )
+        val withSecret = SettingsUiIntent.SaveGarageAction(action, "super-secret").toString()
+        val withoutSecret = SettingsUiIntent.SaveGarageAction(action, null).toString()
+
+        assertFalse("toString must never leak bearerToken: $withSecret", withSecret.contains("super-secret"))
+        assertTrue("Expected <redacted> marker in $withSecret", withSecret.contains("<redacted>"))
+        assertTrue("Expected null marker in $withoutSecret", withoutSecret.contains("bearerToken=null"))
+    }
+
+    @Test
+    fun editingGarageActionWithDifferentOriginWithoutNewTokenRemovesStoredToken() = runTest {
+        val settingsRepo = FakeSettingsRepository()
+        val secretStore = com.opensab.domain.garage.InMemoryGarageSecretStore()
+        val viewModel = createViewModel(
+            settingsRepository = settingsRepo,
+            garageSecretStore = secretStore,
+        )
+        val original = com.opensab.domain.garage.GarageAction(
+            id = "g1",
+            name = "Home",
+            url = "https://ha.local:443/api/webhook/open",
+        )
+        viewModel.sendIntent(SettingsUiIntent.SaveGarageAction(original, "tok-original"))
+        runCurrent()
+        assertEquals("tok-original", secretStore.getToken("g1", original.url))
+
+        // Same normalized origin (default port omitted, uppercase host, different path) keeps token.
+        val sameOriginEdit = original.copy(url = "HTTPS://HA.LOCAL/api/webhook/close")
+        viewModel.sendIntent(SettingsUiIntent.SaveGarageAction(sameOriginEdit, null))
+        runCurrent()
+        assertEquals("tok-original", secretStore.getToken("g1", sameOriginEdit.url))
+
+        // Different host without a new token MUST remove the stored token.
+        val differentHostEdit = sameOriginEdit.copy(url = "https://attacker.example/api/webhook/close")
+        viewModel.sendIntent(SettingsUiIntent.SaveGarageAction(differentHostEdit, null))
+        runCurrent()
+        assertNull("Token must be purged for old origin", secretStore.getToken("g1", sameOriginEdit.url))
+        assertNull("Token must be absent for new origin", secretStore.getToken("g1", differentHostEdit.url))
+
+        // Saving a new token for the new origin stores it, then changing port purges it again.
+        viewModel.sendIntent(SettingsUiIntent.SaveGarageAction(differentHostEdit, "tok-new"))
+        runCurrent()
+        assertEquals("tok-new", secretStore.getToken("g1", differentHostEdit.url))
+
+        val differentPortEdit = differentHostEdit.copy(url = "https://attacker.example:8443/api/webhook/close")
+        viewModel.sendIntent(SettingsUiIntent.SaveGarageAction(differentPortEdit, "   "))
+        runCurrent()
+        assertNull("Token must be purged for previous origin", secretStore.getToken("g1", differentHostEdit.url))
+        assertNull("Token must be absent for new port origin", secretStore.getToken("g1", differentPortEdit.url))
+    }
+
+    @Test
+    fun savingDeletingAndResettingGarageActionsDismissesPendingPromptAndCancelsActiveTest() = runTest {
+        val settingsRepo = FakeSettingsRepository()
+        val secretStore = com.opensab.domain.garage.InMemoryGarageSecretStore()
+        var gate = kotlinx.coroutines.CompletableDeferred<com.opensab.domain.garage.GarageTriggerResult>()
+        val promptController = com.opensab.cluster.garage.GaragePromptController(
+            webhookClient = { _, _ -> com.opensab.domain.garage.GarageTriggerResult.Success(200) },
+            secretStore = secretStore,
+            cuePlayer = com.opensab.domain.audio.NoCuePlayer,
+        )
+        promptController.attach(backgroundScope)
+        val viewModel = createViewModel(
+            settingsRepository = settingsRepo,
+            garageWebhookClient = { _, _ -> gate.await() },
+            garageSecretStore = secretStore,
+            garagePromptController = promptController,
+        )
+        val action = com.opensab.domain.garage.GarageAction(id = "g1", name = "Gate", url = "https://ha.local/1")
+        viewModel.sendIntent(SettingsUiIntent.SaveGarageAction(action, "tok-1"))
+        runCurrent()
+
+        // 1. Edit cancels active test and dismisses pending prompt.
+        promptController.present(action)
+        viewModel.sendIntent(SettingsUiIntent.TestGarageAction(action))
+        runCurrent()
+        assertEquals("g1", viewModel.uiState.value.garageTestingActionId)
+        assertNotNull(promptController.activePrompt.value)
+
+        val edited = action.copy(name = "Edited")
+        viewModel.sendIntent(SettingsUiIntent.SaveGarageAction(edited, null))
+        runCurrent()
+        assertNull(viewModel.uiState.value.garageTestingActionId)
+        assertNull(promptController.activePrompt.value)
+
+        // 2. Delete cancels active test and dismisses pending prompt.
+        gate = kotlinx.coroutines.CompletableDeferred()
+        promptController.present(edited)
+        viewModel.sendIntent(SettingsUiIntent.TestGarageAction(edited))
+        runCurrent()
+        assertEquals("g1", viewModel.uiState.value.garageTestingActionId)
+        assertNotNull(promptController.activePrompt.value)
+
+        viewModel.sendIntent(SettingsUiIntent.DeleteGarageAction("g1"))
+        runCurrent()
+        assertNull(viewModel.uiState.value.garageTestingActionId)
+        assertNull(promptController.activePrompt.value)
+
+        // 3. Reset cancels active test and dismisses pending prompt.
+        gate = kotlinx.coroutines.CompletableDeferred()
+        viewModel.sendIntent(SettingsUiIntent.SaveGarageAction(action, "tok-1"))
+        runCurrent()
+        promptController.present(action)
+        viewModel.sendIntent(SettingsUiIntent.TestGarageAction(action))
+        runCurrent()
+        assertEquals("g1", viewModel.uiState.value.garageTestingActionId)
+        assertNotNull(promptController.activePrompt.value)
+
+        viewModel.sendIntent(SettingsUiIntent.ResetSettingsToDefaults)
+        runCurrent()
+        assertNull(viewModel.uiState.value.garageTestingActionId)
+        assertNull(promptController.activePrompt.value)
+    }
+
+    @Test
+    fun cancelSimulatedCrashAlertDoesNotCancelRealCrashAlert() = runTest {
+        val controller = com.opensab.cluster.safety.CrashAlertController(
+            smsSender = object : com.opensab.domain.message.SmsSender {
+                override suspend fun send(recipientNumber: String, text: String) = true
+            },
+            cuePlayer = com.opensab.domain.audio.NoCuePlayer,
+            currentSettings = { com.opensab.domain.safety.CrashAlertSettings(countdownSeconds = 15) },
+        )
+        controller.attach(backgroundScope)
+        val viewModel = createViewModel(crashAlertController = controller)
+
+        controller.startCountdown(isSimulation = false)
+        runCurrent()
+        assertEquals(
+            com.opensab.cluster.safety.CrashAlertState.Countdown(15, isSimulation = false),
+            viewModel.uiState.value.crashAlertState,
+        )
+
+        viewModel.sendIntent(SettingsUiIntent.CancelSimulatedCrashAlert)
+        runCurrent()
+        assertEquals(
+            com.opensab.cluster.safety.CrashAlertState.Countdown(15, isSimulation = false),
+            viewModel.uiState.value.crashAlertState,
+        )
+
+        viewModel.sendIntent(SettingsUiIntent.CancelCrashAlert)
+        runCurrent()
+        assertEquals(
+            com.opensab.cluster.safety.CrashAlertState.Idle,
+            viewModel.uiState.value.crashAlertState,
+        )
+    }
+
+    @Test
+    fun suspendedOrFailedOriginChangeSaveNeverExposesNewTokenToConcurrentConfirmOnOldOrigin() = runTest {
+        val delegate = FakeSettingsRepository()
+        var blockNextUpdate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+        var failNextUpdate = false
+        val controlledRepo = object : SettingsRepository {
+            override val settingsFlow = delegate.settingsFlow
+            override suspend fun getSettings() = delegate.getSettings()
+            override suspend fun updateSettings(transform: (AppSettings) -> AppSettings) {
+                blockNextUpdate?.let { gate ->
+                    blockNextUpdate = null
+                    gate.await()
+                }
+                if (failNextUpdate) {
+                    failNextUpdate = false
+                    throw java.io.IOException("Simulated settings persistence failure")
+                }
+                delegate.updateSettings(transform)
+            }
+            override suspend fun resetToDefaults() = delegate.resetToDefaults()
+        }
+
+        val secretStore = com.opensab.domain.garage.InMemoryGarageSecretStore()
+        val webhookCalls = mutableListOf<Pair<String, String?>>()
+        val promptController = com.opensab.cluster.garage.GaragePromptController(
+            webhookClient = { action, token ->
+                webhookCalls += action.url to token
+                com.opensab.domain.garage.GarageTriggerResult.Success(200)
+            },
+            secretStore = secretStore,
+            cuePlayer = com.opensab.domain.audio.NoCuePlayer,
+            isActionStillValid = { prompted ->
+                val garage = controlledRepo.getSettings().garage
+                garage.enabled && garage.actions.any { it == prompted }
+            },
+        )
+        promptController.attach(backgroundScope)
+
+        val viewModel = createViewModel(
+            settingsRepository = controlledRepo,
+            garageSecretStore = secretStore,
+            garagePromptController = promptController,
+        )
+        val originAAction = com.opensab.domain.garage.GarageAction(
+            id = "g1",
+            name = "Gate",
+            url = "https://origin-a.local/hook",
+        )
+        val originBAction = originAAction.copy(url = "https://origin-b.local/hook")
+
+        viewModel.sendIntent(SettingsUiIntent.UpdateSettings { it.copy(garage = it.garage.copy(enabled = true)) })
+        viewModel.sendIntent(SettingsUiIntent.SaveGarageAction(originAAction, "tok-A"))
+        runCurrent()
+        assertEquals("tok-A", secretStore.getToken("g1", originAAction.url))
+
+        // Present prompt for origin A, then start saving origin B + tok-B while updateSettings suspends & fails.
+        promptController.present(originAAction)
+        assertNotNull(promptController.activePrompt.value)
+
+        val saveGate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        blockNextUpdate = saveGate
+        failNextUpdate = true
+        viewModel.sendIntent(SettingsUiIntent.SaveGarageAction(originBAction, "tok-B"))
+        runCurrent()
+
+        // Pending prompt must ALREADY be dismissed before settings save completes, and tok-B must NOT be written yet.
+        assertNull("Pending prompt must be dismissed before settings save completes", promptController.activePrompt.value)
+        assertNull("New origin token must not be written before settings persist", secretStore.getToken("g1", originBAction.url))
+
+        // Even if a prompt for A fires concurrently during the suspended save, it can never see tok-B.
+        promptController.present(originAAction)
+        promptController.confirm()
+        runCurrent()
+        assertTrue(
+            "Concurrent confirm on origin A must never receive origin B's token",
+            webhookCalls.none { (_, token) -> token == "tok-B" },
+        )
+
+        // Now fail the suspended settings save: tok-B must never be stored and origin A's token remains intact.
+        saveGate.complete(Unit)
+        runCurrent()
+        assertNull("Failed settings save must never write origin B's token", secretStore.getToken("g1", originBAction.url))
+        assertEquals("Failed settings save must leave origin A's token intact", "tok-A", secretStore.getToken("g1", originAAction.url))
+        assertEquals(originAAction.url, controlledRepo.getSettings().garage.actions.single().url)
+
+        // Succeeding save removes origin A's token and writes origin B's token.
+        viewModel.sendIntent(SettingsUiIntent.SaveGarageAction(originBAction, "tok-B"))
+        runCurrent()
+        assertNull("Successful origin change must remove old origin's token", secretStore.getToken("g1", originAAction.url))
+        assertEquals("tok-B", secretStore.getToken("g1", originBAction.url))
+    }
+
+    @Test
+    fun staleTestGarageActionWithOldUrlAfterUpdateDoesNotSendNewTokenToOldOrigin() = runTest {
+        val settingsRepo = FakeSettingsRepository()
+        val secretStore = com.opensab.domain.garage.InMemoryGarageSecretStore()
+        val sentRequests = mutableListOf<Pair<String, String?>>()
+        val viewModel = createViewModel(
+            settingsRepository = settingsRepo,
+            garageWebhookClient = { action, token ->
+                sentRequests += action.url to token
+                com.opensab.domain.garage.GarageTriggerResult.Success(200)
+            },
+            garageSecretStore = secretStore,
+        )
+        val originAAction = com.opensab.domain.garage.GarageAction(
+            id = "g1",
+            name = "Gate",
+            url = "https://origin-a.local/hook",
+        )
+        val originBAction = originAAction.copy(url = "https://origin-b.local/hook")
+
+        viewModel.sendIntent(SettingsUiIntent.SaveGarageAction(originAAction, "tok-A"))
+        viewModel.sendIntent(SettingsUiIntent.SaveGarageAction(originBAction, "tok-B"))
+        runCurrent()
+
+        // Stale click carrying old URL A arrives after action was updated to B.
+        viewModel.sendIntent(SettingsUiIntent.TestGarageAction(originAAction))
+        runCurrent()
+
+        assertTrue("Stale TestGarageAction with old URL must not fire webhook: $sentRequests", sentRequests.isEmpty())
+        assertNull(viewModel.uiState.value.garageTestingActionId)
+
+        // Testing with the current saved action B works and sends tok-B to B.
+        viewModel.sendIntent(SettingsUiIntent.TestGarageAction(originBAction))
+        runCurrent()
+        assertEquals(listOf(originBAction.url to "tok-B"), sentRequests)
     }
 }

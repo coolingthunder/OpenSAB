@@ -49,6 +49,17 @@ class SabModeRetryTest {
     // --- Both fallbacks off: what the 5 s retry has always done -------------------------------
 
     @Test
+    fun openingGrantImmediatelyFollowedByHuPreventsRetry() = runTest {
+        val cluster = Cluster()
+        open(cluster) {
+            cluster.notify(DashboardMode.SAB_MODE)
+            cluster.notify(DashboardMode.HU_MODE)
+        }
+        advanceTimeBy(6.seconds)
+        assertEquals(1, cluster.requests)
+    }
+
+    @Test
     fun shouldWriteTheOpeningRequestBeforeReturning() = runTest {
         val cluster = Cluster()
 

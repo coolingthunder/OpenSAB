@@ -5,8 +5,9 @@ import android.content.pm.ApplicationInfo
 import javax.inject.Qualifier
 
 /**
- * The one gate between a build that records a session journal and one that records nothing. Read
- * from the installed package rather than `BuildConfig.DEBUG`, so the application and the Hilt graph
+ * The one gate between debuggable builds (which log to logcat and default verbose frame dumps ON)
+ * and release builds (which stay quiet on logcat and default verbose frame dumps OFF). Read from
+ * the installed package rather than `BuildConfig.DEBUG`, so the application and the Hilt graph
  * cannot disagree about it.
  */
 fun Context.isDebuggableBuild(): Boolean =

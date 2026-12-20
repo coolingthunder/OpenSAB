@@ -361,7 +361,6 @@ class PageProviderMirrorContractTest {
                     recognizer = MockSpeechRecognizer(),
                     directory = directory,
                     dialer = dialer,
-                    livePageFactory = { stubPage() },
                     copy = englishClusterText,
                     volumeSource = volume,
                     activeCall = MutableStateFlow<CallInfo?>(null)

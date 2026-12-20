@@ -1,5 +1,7 @@
 package com.opensab.sab.session.projection
 
+import com.opensab.logging.Log
+import com.opensab.logging.LogSink
 import com.opensab.sab.protocol.assignment.ColorId
 import com.opensab.sab.protocol.ble.SabGattUuids
 import com.opensab.sab.protocol.input.DashboardMode
@@ -31,6 +33,61 @@ class ScreenProjectorTest {
 
     private val testDispatcher = UnconfinedTestDispatcher()
     private val testScope = TestScope(testDispatcher)
+
+    @Test
+    fun emptyPopupOmitsTextTint() = testScope.runTest {
+        projectPopUp(backgroundScope, QueuedPopUp(id = "note", message = "", icon = IconId.INCOMING_MESSAGE))
+    }
+
+    @Test
+    fun logsOnlyStructuralFrameData() = testScope.runTest {
+        val (transport, _) = ackingTransport()
+        val projector = startedProjector(transport, MutableStateFlow(DashboardMode.SAB_MODE))
+        val lines = captureLogs {
+            projector.updateBaseScreen(TestFrames.music(10, "Music", "PrivateBody", "Alice", true)).getOrThrow()
+            projector.postPopUp(QueuedPopUp(id = "p", message = "Alice", icon = IconId.INCOMING_MESSAGE)).getOrThrow()
+        }
+        for (secret in listOf("Alice", "PrivateBody")) {
+            val hex = secret.encodeToByteArray().joinToString(" ") { "%02X".format(it) }
+            assertTrue(lines.none { secret in it || it.contains(hex, ignoreCase = true) })
+        }
+        assertTrue(lines.any { "LiveScreen" in it && "lineBytes=11,5" in it })
+        assertTrue(lines.any { "PopUp" in it && "lineBytes=5" in it })
+        projector.stop()
+    }
+
+    @Test
+    fun logsQueuedReplacementSeparatelyFromWireAttempts() = testScope.runTest {
+        val transport = MockGattTransport()
+        transport.connect()
+        val projector = startedProjector(transport, MutableStateFlow(DashboardMode.SAB_MODE))
+        val lines = captureLogs {
+            val jobs = (10..12).map { id -> launch { projector.updateBaseScreen(TestFrames.idle(id)) } }
+            runCurrent()
+            jobs[1].cancel()
+            runCurrent()
+            jobs[2].cancel()
+            jobs[0].cancel()
+            runCurrent()
+        }
+        assertEquals(3, lines.count { it.startsWith("Enqueued ") })
+        assertTrue("requestId=11" in lines.single { it.startsWith("Superseded in queue ") })
+        assertTrue("requestId=12" in lines.single { it.startsWith("Cancelled in queue ") })
+        assertTrue("requestId=10" in lines.single { it.startsWith("Writing to wire ") })
+        projector.stop()
+    }
+
+    private suspend fun captureLogs(block: suspend () -> Unit): List<String> {
+        val lines = mutableListOf<String>()
+        val sink = LogSink { _, _, message, args -> lines += message.orEmpty().format(*args) }
+        Log.install(sink)
+        try {
+            block()
+        } finally {
+            Log.uninstall(sink)
+        }
+        return lines
+    }
 
     @Test
     fun updateBaseScreenProjectsLiveFrameWhenInSabMode() = testScope.runTest {

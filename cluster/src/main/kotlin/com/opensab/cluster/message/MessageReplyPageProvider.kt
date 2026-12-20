@@ -81,7 +81,8 @@ class MessageReplyPageProvider(
      * An empty list closes the whole branch — the button, the key and the mirror zone together.
      */
     private val quickReplies: StateFlow<List<String>>,
-    private val volumeSource: VolumeSource?
+    private val volumeSource: VolumeSource?,
+    private val onChoosingStateChanged: (Boolean) -> Unit = {}
 ) : SpeakingPage, WorkingPage, CuingPage {
 
     override val name: String = "MessageReplyPage"
@@ -104,6 +105,7 @@ class MessageReplyPageProvider(
      */
     override val onResumeBehavior: ResumeBehavior = ResumeBehavior.DISCARD
 
+    private val expectedKey = messageSource.currentMessage.value?.notificationKey
     private val _state = MutableStateFlow<ReplyState>(ReplyState.Listening)
 
     /** The face the cluster is showing. Owned here; [work] and [onInput] are what move it. */
@@ -123,7 +125,7 @@ class MessageReplyPageProvider(
                 ReplyState.NothingUnderstood -> listOf(SpeechRequest(SpeechToken.VOICE_NOTHING_UNDERSTOOD))
                 is ReplyState.Failed -> listOf(SpeechRequest(spokenFailureFor(face.reason, SpeechToken.VOICE_FAILED)))
                 is ReplyState.Choosing -> {
-                    val reply = quickReplies.value.getOrNull(face.index).orEmpty()
+                    val reply = face.replies[face.index]
                     listOf(SpeechRequest(SpeechToken.MESSAGE_CHOOSING_REPLY, SpeechArg.Text(reply)))
                 }
                 ReplyState.Sent -> listOf(SpeechRequest(SpeechToken.MESSAGE_SENT))
@@ -150,14 +152,18 @@ class MessageReplyPageProvider(
      * Only [ReplyState.Sent] ends the work, which is why the outcome is a `CompletableDeferred`
      * and not a `return` — a `collectLatest` over a `StateFlow` never completes on its own.
      */
-    override suspend fun work(): NavigationAction = coroutineScope {
-        val outcome = CompletableDeferred<NavigationAction>()
-        val runner = launch {
-            _state.collectLatest { face -> advance(face, outcome) }
+    override suspend fun work(): NavigationAction = try {
+        coroutineScope {
+            val outcome = CompletableDeferred<NavigationAction>()
+            val runner = launch {
+                _state.collectLatest { face -> advance(face, outcome) }
+            }
+            val action = outcome.await()
+            runner.cancel()
+            action
         }
-        val action = outcome.await()
-        runner.cancel()
-        action
+    } finally {
+        onChoosingStateChanged(false)
     }
 
     private suspend fun advance(face: ReplyState, outcome: CompletableDeferred<NavigationAction>) {
@@ -212,7 +218,7 @@ class MessageReplyPageProvider(
     }
 
     private suspend fun send(text: String) {
-        val sent = messageSource.reply(text)
+        val sent = messageSource.reply(expectedKey, text)
         _cues.tryEmit(if (sent) Cue.SUCCESS else Cue.FAILURE)
         _state.value = if (sent) ReplyState.Sent else ReplyState.NotSent(text)
     }
@@ -290,7 +296,7 @@ class MessageReplyPageProvider(
      * who emptied his replies in Settings closes all three at once — the shape `canEnter` has on
      * the carousel.
      */
-    private fun quickListIcon(): IconId? = IconId.LIVE_REPLY.takeIf { quickReplies.value.isNotEmpty() }
+    private fun quickListIcon(): IconId? = IconId.LIVE_REPLY.takeIf { quickReplies.value.any { it.isNotBlank() } }
 
     /**
      * The list itself, and the one `MenuScreen` of this page.
@@ -302,7 +308,7 @@ class MessageReplyPageProvider(
      * (`FrameEncoder.encodeMenuScreen`).
      */
     private fun chooseFrame(requestId: Int, face: ReplyState.Choosing): ProjectionFrame {
-        val replies = quickReplies.value
+        val replies = face.replies
         val upIcon = if (face.index > 0) IconId.MENU_ARROW_UP else IconId.IC_NONE
         val downIcon =
             if (face.index < replies.lastIndex) IconId.MENU_ARROW_DOWN else IconId.IC_NONE
@@ -323,7 +329,7 @@ class MessageReplyPageProvider(
             rightActionIconTintColorId = ARROW_TINT,
             contentIconId = IconId.IC_NONE,
             contentIconTintColorId = null,
-            contentTextLine1 = replies.getOrElse(face.index) { "" },
+            contentTextLine1 = replies[face.index],
             contentTextColorIdLine1 = ColorId.PURE_WHITE,
             contentTextLine2 = "",
             contentTextColorIdLine2 = null
@@ -421,7 +427,7 @@ class MessageReplyPageProvider(
     }
 
     private fun quickListAction(): List<MirrorAction> =
-        if (quickReplies.value.isEmpty()) {
+        if (quickReplies.value.none { it.isNotBlank() }) {
             emptyList()
         } else {
             listOf(
@@ -433,6 +439,7 @@ class MessageReplyPageProvider(
         FunctionId.BACK -> onBack()
 
         FunctionId.MENU -> {
+            if (_state.value is ReplyState.Choosing) onChoosingStateChanged(false)
             messageSource.yieldScreen()
             NavigationAction.Reset
         }
@@ -462,8 +469,8 @@ class MessageReplyPageProvider(
     private fun moveOrRaise(step: Int): NavigationAction {
         val face = _state.value
         if (face is ReplyState.Choosing) {
-            val last = quickReplies.value.lastIndex
-            val moved = (face.index + step).coerceIn(0, maxOf(last, 0))
+            val last = face.replies.lastIndex
+            val moved = (face.index + step).coerceIn(0, last)
             _cues.tryEmit(if (moved == face.index) Cue.EDGE else Cue.MOVE)
             _state.value = face.copy(index = moved)
             return NavigationAction.None
@@ -499,6 +506,7 @@ class MessageReplyPageProvider(
 
         is ReplyState.Choosing -> {
             _state.value = face.from
+            onChoosingStateChanged(false)
             NavigationAction.None
         }
 
@@ -518,10 +526,10 @@ class MessageReplyPageProvider(
         when (val face = _state.value) {
             is ReplyState.Confirming -> _state.value = ReplyState.Sending(face.text)
 
-            is ReplyState.Choosing ->
-                quickReplies.value.getOrNull(face.index)?.let {
-                    _state.value = ReplyState.Sending(it)
-                }
+            is ReplyState.Choosing -> {
+                _state.value = ReplyState.Sending(face.replies[face.index])
+                onChoosingStateChanged(false)
+            }
 
             // The three faces with nothing to hear, plus the listen itself: `@Select` is free on
             // all four, and the list is what it is for — "cannot speak" and "would rather not" are
@@ -535,11 +543,13 @@ class MessageReplyPageProvider(
     }
 
     private fun openQuickList(from: ReplyState) {
-        if (quickReplies.value.isEmpty()) {
+        val replies = quickReplies.value.filter { it.isNotBlank() }
+        if (replies.isEmpty()) {
             Log.d("No quick replies to offer, the press does nothing")
             return
         }
-        _state.value = ReplyState.Choosing(index = 0, from = from)
+        _state.value = ReplyState.Choosing(index = 0, replies = replies, from = from)
+        onChoosingStateChanged(true)
     }
 
     private companion object {

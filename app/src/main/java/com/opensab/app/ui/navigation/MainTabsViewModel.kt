@@ -1,0 +1,75 @@
+package com.opensab.app.ui.navigation
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.opensab.app.source.update.AppUpdateController
+import com.opensab.app.ui.update.hasActionableUpdate
+import com.opensab.domain.ride.LiveRide
+import com.opensab.domain.ride.LiveRideStatus
+import com.opensab.domain.ride.RideRecorder
+import com.opensab.sab.session.SabSessionState
+import com.opensab.sab.session.SabSessions
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import javax.inject.Inject
+import com.opensab.domain.settings.RideDistanceUnit
+import com.opensab.domain.settings.SettingsRepository
+import kotlinx.coroutines.launch
+
+/** The dots on the tabs: a link dot on the bike while a session lives, a red one on rides while recording, and a primary dot on Settings when an update is ready. */
+data class TabBadges(
+    val linked: Boolean,
+    val recording: Boolean,
+    val updateAvailable: Boolean = false,
+) {
+    companion object {
+        fun of(session: SabSessionState, live: LiveRide?, updateAvailable: Boolean): TabBadges =
+            of(session is SabSessionState.Connected, live, updateAvailable && session !is SabSessionState.Connecting)
+
+        fun of(connected: Boolean, live: LiveRide?, updateAvailable: Boolean = false): TabBadges =
+            TabBadges(
+                linked = connected,
+                recording = live?.status == LiveRideStatus.RECORDING,
+                updateAvailable = updateAvailable && !connected,
+            )
+    }
+}
+
+/**
+ * What the live screen's ride chip and the precise-location prompts need, besides the permission the
+ * screen reads itself. [introSeen] is false until the settings are read.
+ */
+data class RideChipInput(val live: LiveRide?, val enabled: Boolean, val unit: RideDistanceUnit, val introSeen: Boolean = false)
+
+@HiltViewModel
+class MainTabsViewModel @Inject constructor(
+    sabSessions: SabSessions,
+    rideRecorder: RideRecorder,
+    private val settingsRepository: SettingsRepository,
+    appUpdateController: AppUpdateController,
+) : ViewModel() {
+
+    val rideChip: StateFlow<RideChipInput> = combine(rideRecorder.live, settingsRepository.settingsFlow) { live, settings ->
+        RideChipInput(live, settings.rides.enabled, settings.rides.distanceUnit, settings.permissionsIntroSeen)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), RideChipInput(null, true, RideDistanceUnit.KILOMETERS))
+
+    /** The chip's switch: the same setting as in Settings › Ride log. */
+    fun setRideLog(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.updateSettings { it.copy(rides = it.rides.copy(enabled = enabled)) } }
+    }
+
+    val badges: StateFlow<TabBadges> = combine(
+        sabSessions.state,
+        rideRecorder.live,
+        appUpdateController.state,
+    ) { session, live, update ->
+        TabBadges.of(
+            session = session,
+            live = live,
+            updateAvailable = update.hasActionableUpdate(),
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TabBadges(linked = false, recording = false))
+}

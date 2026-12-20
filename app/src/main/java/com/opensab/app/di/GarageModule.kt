@@ -1,0 +1,73 @@
+package com.opensab.app.di
+
+import android.content.Context
+import com.opensab.app.source.garage.KeystoreGarageSecretStore
+import com.opensab.app.source.garage.OkHttpGarageWebhookClient
+import com.opensab.cluster.garage.GarageGeofenceParticipant
+import com.opensab.cluster.garage.GarageInterruptSource
+import com.opensab.cluster.garage.GaragePromptController
+import com.opensab.domain.audio.CuePlayer
+import com.opensab.domain.garage.GarageSecretStore
+import com.opensab.domain.garage.GarageWebhookClient
+import com.opensab.domain.ride.DeviceConditions
+import com.opensab.domain.ride.RidePositionSource
+import com.opensab.domain.settings.SettingsRepository
+import dagger.Module
+import dagger.Provides
+import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
+import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import javax.inject.Singleton
+
+@Module
+@InstallIn(SingletonComponent::class)
+object GarageModule {
+
+    @Provides
+    @Singleton
+    fun provideGarageWebhookClient(): GarageWebhookClient = OkHttpGarageWebhookClient()
+
+    @Provides
+    @Singleton
+    fun provideGarageSecretStore(@ApplicationContext context: Context): GarageSecretStore =
+        KeystoreGarageSecretStore(context)
+
+    @Provides
+    @Singleton
+    fun provideGaragePromptController(
+        webhookClient: GarageWebhookClient,
+        secretStore: GarageSecretStore,
+        cuePlayer: CuePlayer,
+        settingsRepository: SettingsRepository,
+    ): GaragePromptController = GaragePromptController(
+        webhookClient = webhookClient,
+        secretStore = secretStore,
+        cuePlayer = cuePlayer,
+        isActionStillValid = { prompted ->
+            val garage = settingsRepository.getSettings().garage
+            garage.enabled && garage.actions.any { it == prompted }
+        },
+    )
+
+    @Provides
+    @Singleton
+    fun provideGarageInterruptSource(
+        controller: GaragePromptController,
+    ): GarageInterruptSource = GarageInterruptSource(controller)
+
+    @Provides
+    @Singleton
+    fun provideGarageGeofenceParticipant(
+        controller: GaragePromptController,
+        settingsRepository: SettingsRepository,
+        deviceConditions: DeviceConditions,
+        positionSource: RidePositionSource,
+    ): GarageGeofenceParticipant = GarageGeofenceParticipant(
+        controller = controller,
+        settings = settingsRepository.settingsFlow.map { it.garage }.distinctUntilChanged(),
+        locationGranted = deviceConditions.locationGranted,
+        positionSource = positionSource,
+    )
+}

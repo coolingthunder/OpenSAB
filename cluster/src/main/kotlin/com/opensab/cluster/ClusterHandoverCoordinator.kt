@@ -8,7 +8,9 @@ import com.opensab.sab.session.coroutines.runCatchingCancellable
 import com.opensab.sab.session.input.InputDispatcher
 import com.opensab.sab.session.input.SabModeWatchdog
 import com.opensab.sab.session.input.ScreenGrant
-import kotlinx.coroutines.isActive
+import kotlinx.coroutines.async
+import kotlinx.coroutines.ensureActive
+import java.util.concurrent.atomic.AtomicReference
 
 interface ClusterHandoverCoordinator {
     suspend fun requestClusterHandover(): Result<Unit>
@@ -21,6 +23,8 @@ class DefaultClusterHandoverCoordinator(
     private val sabModeWatchdog: SabModeWatchdog,
     private val projectionMirror: ProjectionMirror
 ) : ClusterHandoverCoordinator {
+
+    private val latest = AtomicReference<Any?>()
 
     override suspend fun requestClusterHandover(): Result<Unit> {
         val link = liveLinkHolder.current
@@ -36,34 +40,40 @@ class DefaultClusterHandoverCoordinator(
             return Result.failure(IllegalStateException("Session is closed or not connected"))
         }
 
-        return session.confined {
+        val attempt = session.scope.async {
+            check(liveLinkHolder.current === link && !session.isClosed) { "Session replaced" }
+            val token = Any()
+            latest.set(token)
+            fun current() = latest.get() === token && liveLinkHolder.current === link &&
+                !session.isClosed && inputDispatcher.screenGrant.value == ScreenGrant.NONE
+
+            link.watchdogJob.getAndSet(null)?.cancel()
             projectionMirror.markHandoverRequested()
-            // Every press asks again; the cleanup at close is one, not one per press.
-            session.onCloseOnce("handover-cleanup") { projectionMirror.publishHandoverDenied() }
-
-            val requested = runCatchingCancellable {
-                inputDispatcher.requestSabMode(transport, requestIdGenerator.nextId()).getOrThrow()
-            }.onFailure { error ->
-                Log.w(error, "REQUEST_SAB_MODE write did not succeed")
-                projectionMirror.publishHandoverDenied()
+            session.onCloseOnce("handover-cleanup") {
+                if (liveLinkHolder.current === link) projectionMirror.clearPendingHandover()
             }
-
-            if (requested.isSuccess && session.scope.isActive) {
-                link.watchdogJob.getAndSet(null)?.cancel()
-                val job = sabModeWatchdog.start(inputDispatcher.currentMode, session.scope) {
-                    if (inputDispatcher.screenGrant.value == ScreenGrant.ASSUMED) {
-                        // The engine is projecting and owns the mirror; a denial would put it on
-                        // the tachometer under frames that keep being written.
-                        Log.w("Cluster did not grant the screen, but the session projects without it: mirror left alone")
-                    } else {
-                        Log.w("Cluster did not grant the screen: keeping the mirror on the tachometer")
-                        projectionMirror.publishGrantOverdue()
+            var watching = false
+            try {
+                val requested = runCatchingCancellable {
+                    inputDispatcher.requestSabMode(transport, requestIdGenerator.nextId()).getOrThrow()
+                }.onFailure { Log.w(it, "REQUEST_SAB_MODE write did not succeed") }
+                ensureActive()
+                if (requested.isSuccess && current()) {
+                    val job = sabModeWatchdog.start(inputDispatcher.currentMode, session.scope) {
+                        if (current()) projectionMirror.publishGrantOverdue()
                     }
+                    link.watchdogJob.set(job)
+                    watching = true
                 }
-                link.watchdogJob.set(job)
+                requested
+            } finally {
+                if (!watching && current()) projectionMirror.clearPendingHandover()
             }
-
-            requested
+        }
+        return try {
+            attempt.await()
+        } finally {
+            attempt.cancel()
         }
     }
 }

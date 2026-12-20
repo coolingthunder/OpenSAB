@@ -54,6 +54,7 @@ internal object MessageNotificationParser {
             sender = sender.orEmpty(),
             body = body,
             appName = MessagingPackages.labelOf(notification.packageName),
+            notificationKey = notification.key,
             timestamp = last?.timestampMillis ?: notification.postTimeMillis
         )
     }

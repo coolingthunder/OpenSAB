@@ -1,5 +1,6 @@
 package com.opensab.app.di
 
+import kotlinx.coroutines.flow.flowOf
 import com.opensab.domain.settings.VoiceVerbosity
 import com.opensab.cluster.DefaultPageProviderFactory
 import com.opensab.cluster.PageVoice
@@ -102,7 +103,10 @@ class CapabilitiesWiringTest {
         handlebarVolumeControl = volumeControlOn,
         inboundCallMode = FakeSettingsRepository().settingsFlow.map { it.inboundCallMode }.distinctUntilChanged(),
         inboundMessageMode = FakeSettingsRepository().settingsFlow.map { it.inboundMessageMode }.distinctUntilChanged(),
-        presentation = englishPresentation
+        presentation = englishPresentation,
+        replyQuickReplies = MutableStateFlow(emptyList()),
+        summaryLookup = com.opensab.cluster.ai.NoOpMessageSummaryLookup,
+        onChoosingStateChanged = {},
     )
 
     @Test
@@ -120,9 +124,25 @@ class CapabilitiesWiringTest {
             capabilities = holder,
             activeIndicators = indicators,
             projectionMirror = ProjectionMirror(),
-            pageVoice = PageVoice({ "" }, MockSpeechSynthesizer(), sessionScope = backgroundScope, audioFocus = NoAudioFocus, verbosity = { VoiceVerbosity.STANDARD }, inCall = { false }),
+            pageVoice = PageVoice({ "" }, MockSpeechSynthesizer(), sessionScope = backgroundScope, audioFocus = NoAudioFocus, verbosity = { VoiceVerbosity.STANDARD }, inCall = flowOf(false)),
             cuePlayer = NoCuePlayer,
-            pageFactory = createTestPageFactory(callManager, telecomAdapter)
+            pageFactory = createTestPageFactory(callManager, telecomAdapter),
+            crashInterruptSource = com.opensab.cluster.safety.CrashInterruptSource(
+                com.opensab.cluster.safety.CrashAlertController(
+                    smsSender = object : com.opensab.domain.message.SmsSender {
+                        override suspend fun send(recipientNumber: String, text: String) = true
+                    },
+                    cuePlayer = NoCuePlayer,
+                    currentSettings = { com.opensab.domain.safety.CrashAlertSettings() },
+                )
+            ),
+            garageInterruptSource = com.opensab.cluster.garage.GarageInterruptSource(
+                com.opensab.cluster.garage.GaragePromptController(
+                    webhookClient = { _, _ -> com.opensab.domain.garage.GarageTriggerResult.Success(200) },
+                    secretStore = com.opensab.domain.garage.InMemoryGarageSecretStore(),
+                    cuePlayer = NoCuePlayer,
+                )
+            )
         )
         engine.popupManager.start(backgroundScope)
 
@@ -159,9 +179,25 @@ class CapabilitiesWiringTest {
             capabilities = holder,
             activeIndicators = indicators,
             projectionMirror = ProjectionMirror(),
-            pageVoice = PageVoice({ "" }, MockSpeechSynthesizer(), sessionScope = backgroundScope, audioFocus = NoAudioFocus, verbosity = { VoiceVerbosity.STANDARD }, inCall = { false }),
+            pageVoice = PageVoice({ "" }, MockSpeechSynthesizer(), sessionScope = backgroundScope, audioFocus = NoAudioFocus, verbosity = { VoiceVerbosity.STANDARD }, inCall = flowOf(false)),
             cuePlayer = NoCuePlayer,
-            pageFactory = createTestPageFactory(callManager, telecomAdapter)
+            pageFactory = createTestPageFactory(callManager, telecomAdapter),
+            crashInterruptSource = com.opensab.cluster.safety.CrashInterruptSource(
+                com.opensab.cluster.safety.CrashAlertController(
+                    smsSender = object : com.opensab.domain.message.SmsSender {
+                        override suspend fun send(recipientNumber: String, text: String) = true
+                    },
+                    cuePlayer = NoCuePlayer,
+                    currentSettings = { com.opensab.domain.safety.CrashAlertSettings() },
+                )
+            ),
+            garageInterruptSource = com.opensab.cluster.garage.GarageInterruptSource(
+                com.opensab.cluster.garage.GaragePromptController(
+                    webhookClient = { _, _ -> com.opensab.domain.garage.GarageTriggerResult.Success(200) },
+                    secretStore = com.opensab.domain.garage.InMemoryGarageSecretStore(),
+                    cuePlayer = NoCuePlayer,
+                )
+            )
         )
         engine.popupManager.start(backgroundScope)
 

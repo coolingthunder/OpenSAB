@@ -145,4 +145,18 @@ class CallInterruptSourceTest {
         assertTrue(seen.last() is CallPageProvider)
         job.cancel()
     }
+
+
+    @Test
+    fun waitsForDelayedIgnorePreference() = testScope.runTest {
+        val mode = kotlinx.coroutines.flow.MutableSharedFlow<InboundCallMode>()
+        val source = CallInterruptSource(MutableStateFlow(ringing), mode, { error("unexpected call") })
+        val seen = mutableListOf<PageProvider?>()
+        backgroundScope.launch { source.interrupting.collect { seen += it } }
+        runCurrent()
+        org.junit.Assert.assertTrue(seen.isEmpty())
+        mode.emit(InboundCallMode.IGNORE)
+        runCurrent()
+        org.junit.Assert.assertEquals(listOf<PageProvider?>(null), seen)
+    }
 }

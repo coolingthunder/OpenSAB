@@ -39,6 +39,7 @@ sealed interface MirrorState {
         val popUp: MirrorPopUp? = null,
         val trail: List<String> = emptyList(),
         val indicators: Set<ActiveIndicator> = emptySet(),
-        val delivery: MirrorDelivery = MirrorDelivery.InFlight
+        val delivery: MirrorDelivery = MirrorDelivery.InFlight,
+        val renderToken: Long = 0
     ) : MirrorState
 }

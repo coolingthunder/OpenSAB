@@ -23,7 +23,7 @@ import org.junit.Test
  * SELECT on "By voice" -> CallDialPage (Listening, beep emitted, "llama a Ana", contact directory finds "Ana Ruiz") ->
  * CallDialPage (Confirming, cluster shows "Ana Ruiz" and "Mobile") ->
  * SELECT -> CallDialPage places the call via CallDialer and keeps "Calling..." until the dialler
- * reports it -> replaced on stack by live CallPage.
+ * reports it -> live CallPage interrupts the menu.
  *
  * `runCurrent()` and `advanceTimeBy()` throughout, never `advanceUntilIdle()`: it does not run
  * `backgroundScope` work and leaves the virtual clock at 0.
@@ -40,8 +40,7 @@ class CallVoiceE2eTest {
         numbers = listOf(PhoneNumber("600100100", PhoneKind.MOBILE))
     )
 
-    @Test
-    fun `should dial by voice from the carousel to the live call`() = testScope.runTest {
+    private suspend fun TestScope.placeCall(): SessionHarness {
         val harness = SessionHarness(backgroundScope)
         harness.callMenuAccess.next = CallMenuGates(voice = true, favorites = emptyList())
         harness.recognizer.willHear("llama a Ana")
@@ -74,11 +73,47 @@ class CallVoiceE2eTest {
         assertEquals(listOf("600100100"), harness.callDialer.placedNumbers)
         assertEquals("still calling until the dialler reports the call", "CallDialPage", harness.mountedPageName())
 
+        return harness
+    }
+
+    @Test
+    fun returningFromHuModeDoesNotRedial() = testScope.runTest {
+        val harness = placeCall()
+        harness.btu.returnToHuMode()
+        runCurrent()
+        harness.handOverScreen()
+        runCurrent()
+        assertEquals("CallMenu", harness.mountedPageName())
+        assertEquals(listOf("600100100"), harness.callDialer.placedNumbers)
+    }
+
+    @Test
+    fun backingOutBeforeTheNotificationDoesNotRedial() = testScope.runTest {
+        val harness = placeCall()
+        harness.press(FunctionId.BACK)
+        runCurrent()
+        assertEquals("CallMenu", harness.mountedPageName())
+        harness.callDriver.post("Ana", callType = 2)
+        runCurrent()
+        harness.callDriver.remove()
+        runCurrent()
+        assertEquals("CallMenu", harness.mountedPageName())
+        assertEquals(listOf("600100100"), harness.callDialer.placedNumbers)
+    }
+
+    @Test
+    fun `should dial by voice from the carousel to the live call`() = testScope.runTest {
+        val harness = placeCall()
         // Google Dialer's ongoing-call notification, callType 2, as on the 2026-09-30 ride.
         harness.callDriver.post(callerName = "Ana Ruiz", callerNumber = "600100100", callType = 2)
         runCurrent()
 
         assertEquals("CallPage", harness.mountedPageName())
+        assertEquals(listOf("RootMenu", "CallMenu", "CallPage"), harness.engine.stack.snapshot().map { it.name })
+        harness.callDriver.remove()
+        runCurrent()
+        assertEquals("CallMenu", harness.mountedPageName())
+        assertEquals(listOf("600100100"), harness.callDialer.placedNumbers)
         assertTrue(harness.btu.baseFrames().none { it.payload.containsAscii("No Call") })
     }
 }

@@ -74,6 +74,11 @@ class OpenSabNotificationListenerService : NotificationListenerService() {
     }
 
     override fun onListenerConnected() {
+        try {
+            dispatcher.onListenerConnected(activeNotifications.orEmpty().asSequence().mapNotNull { it.toListened() })
+        } catch (_: SecurityException) {
+            Log.w("Cannot restore calls after listener reconnect")
+        }
         Log.i("Notification listener connected: media and navigation access available")
     }
 
@@ -86,11 +91,9 @@ class OpenSabNotificationListenerService : NotificationListenerService() {
         val listened = sbn?.toListened() ?: return
         when (val outcome = dispatcher.onPosted(listened) { sbn.drawArrow() }) {
             is PostedOutcome.Call -> Log.d(
-                "Call notification from %s: callType=%s, title=%s, key=%s",
+                "Call notification from %s: callType=%s, key=[redacted]",
                 listened.packageName,
-                outcome.notification.callType,
-                outcome.notification.title,
-                outcome.notification.key
+                outcome.notification.callType
             )
 
             is PostedOutcome.Navigation -> {
@@ -102,9 +105,8 @@ class OpenSabNotificationListenerService : NotificationListenerService() {
                 logUnknownArrow(outcome.arrow)
                 if (outcome.firstForKey) {
                     Log.w(
-                        "Navigation notification unreadable, keeping the last maneuver: package=%s, key=%s",
-                        listened.packageName,
-                        listened.key
+                        "Navigation notification unreadable, keeping the last maneuver: package=%s, key=[redacted]",
+                        listened.packageName
                     )
                 }
             }
@@ -122,7 +124,7 @@ class OpenSabNotificationListenerService : NotificationListenerService() {
     private fun logNavigation(pkg: String, outcome: PostedOutcome.Navigation) {
         val arrow = outcome.arrow
         val instruction = outcome.instruction
-        Log.d("Parsed navigation maneuver from $pkg: $instruction")
+        Log.d("Parsed navigation maneuver from $pkg: ${instruction.maneuver}")
         if (arrow is ArrowRecognition.Known) {
             Log.d("Maps arrow %s at %d bits read as %s", arrow.match.name, arrow.match.distance, instruction.maneuver)
         } else {
@@ -135,7 +137,7 @@ class OpenSabNotificationListenerService : NotificationListenerService() {
         val pkg = listened.packageName
         val route = dispatcher.onRemoved(listened)
         if (route != NotificationRoute.IGNORE) {
-            Log.d("Notification removed for %s: route=%s, key=%s", pkg, route, listened.key)
+            Log.d("Notification removed for %s: route=%s, key=[redacted]", pkg, route)
         }
         when (route) {
             NotificationRoute.NAVIGATION -> Log.d("Navigation notification removed for $pkg")

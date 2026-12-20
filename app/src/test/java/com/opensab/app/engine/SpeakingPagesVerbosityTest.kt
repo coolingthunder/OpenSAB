@@ -1,5 +1,6 @@
 package com.opensab.app.engine
 
+import kotlinx.coroutines.flow.flowOf
 import com.opensab.app.source.speech.phrases
 import com.opensab.cluster.LiveScreenPresets
 import com.opensab.cluster.PageVoice
@@ -146,7 +147,6 @@ class SpeakingPagesVerbosityTest {
             recognizer = MockSpeechRecognizer(),
             directory = MockContactDirectory(),
             dialer = MockCallDialer(),
-            livePageFactory = { StubPageProvider("StubCall", LiveScreenPresets.idle(1)) },
             copy = englishClusterText,
             activeCall = MutableStateFlow<CallInfo?>(null),
             volumeSource = null
@@ -192,7 +192,7 @@ class SpeakingPagesVerbosityTest {
                 audioFocus = focus,
                 verbosity = { VoiceVerbosity.NONE },
                 sessionScope = backgroundScope,
-                inCall = { false }
+                inCall = flowOf(false)
             )
 
             val collector = backgroundScope.launch {
@@ -226,7 +226,7 @@ class SpeakingPagesVerbosityTest {
                 audioFocus = focus,
                 verbosity = { VoiceVerbosity.STANDARD },
                 sessionScope = backgroundScope,
-                inCall = { false }
+                inCall = flowOf(false)
             )
 
             val collector = backgroundScope.launch {
@@ -271,7 +271,7 @@ class SpeakingPagesVerbosityTest {
                 audioFocus = focus,
                 verbosity = { VoiceVerbosity.ADVANCED },
                 sessionScope = backgroundScope,
-                inCall = { false }
+                inCall = flowOf(false)
             )
 
             val collector = backgroundScope.launch {
@@ -316,7 +316,7 @@ class SpeakingPagesVerbosityTest {
                 audioFocus = focus,
                 verbosity = { verbosity },
                 sessionScope = backgroundScope,
-                inCall = { false }
+                inCall = flowOf(false)
             )
 
             val targets = listOf(
@@ -328,7 +328,6 @@ class SpeakingPagesVerbosityTest {
                 recognizer = MockSpeechRecognizer(),
                 directory = MockContactDirectory(),
                 dialer = MockCallDialer(),
-                livePageFactory = { StubPageProvider("StubCall", LiveScreenPresets.idle(1)) },
                 copy = englishClusterText,
                 activeCall = MutableStateFlow<CallInfo?>(null),
                 volumeSource = null

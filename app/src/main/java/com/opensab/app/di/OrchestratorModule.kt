@@ -1,5 +1,8 @@
 package com.opensab.app.di
 
+import com.opensab.cluster.RideParticipant
+import com.opensab.domain.ride.RideCommandSink
+import com.opensab.domain.ride.RideRecorder
 import com.opensab.app.source.music.FavoriteMediaRepository
 import com.opensab.cluster.AutoResumeMusicParticipant
 import com.opensab.cluster.BaseStateManager
@@ -35,6 +38,9 @@ import com.opensab.domain.music.DefaultMusicManager
 import com.opensab.domain.music.MediaControllerAdapter
 import com.opensab.domain.music.MusicManager
 import com.opensab.domain.music.VolumeSource
+import com.opensab.cluster.ai.LocalAiSessionParticipant
+import com.opensab.cluster.ai.MessageAiCoordinator
+import com.opensab.domain.ai.LocalAiEngine
 import com.opensab.domain.music.shouldAutoResume
 import com.opensab.domain.nav.DefaultNavigationManager
 import com.opensab.domain.nav.DeviceUnlockSource
@@ -205,6 +211,7 @@ object OrchestratorModule {
         @RootMenuEntries rootMenuEntries: StateFlow<@JvmSuppressWildcards List<RootMenuEntry>>,
         @HandlebarVolumeControl handlebarVolumeControl: StateFlow<Boolean>,
         settingsRepository: SettingsRepository,
+        messageAiCoordinator: MessageAiCoordinator,
         presentation: ClusterPresentation
     ): PageProviderFactory = DefaultPageProviderFactory(
         musicManager = musicManager,
@@ -228,7 +235,10 @@ object OrchestratorModule {
         handlebarVolumeControl = handlebarVolumeControl,
         inboundCallMode = settingsRepository.settingsFlow.map { it.inboundCallMode }.distinctUntilChanged(),
         inboundMessageMode = settingsRepository.settingsFlow.map { it.inboundMessageMode }.distinctUntilChanged(),
-        presentation = presentation
+        presentation = presentation,
+        replyQuickReplies = messageAiCoordinator.contextualQuickReplies,
+        summaryLookup = messageAiCoordinator,
+        onChoosingStateChanged = messageAiCoordinator::setChoosingFrozen,
     )
 
     @Provides
@@ -241,7 +251,9 @@ object OrchestratorModule {
         projectionMirror: ProjectionMirror,
         pageVoice: PageVoice,
         cuePlayer: CuePlayer,
-        pageFactory: PageProviderFactory
+        pageFactory: PageProviderFactory,
+        crashInterruptSource: com.opensab.cluster.safety.CrashInterruptSource,
+        garageInterruptSource: com.opensab.cluster.garage.GarageInterruptSource,
     ): BaseStateManager = BaseStateManager(
         screenProjector = screenProjector,
         requestIdGenerator = requestIdGenerator,
@@ -249,7 +261,11 @@ object OrchestratorModule {
         capabilities = capabilities,
         activeIndicators = activeIndicators,
         projectionMirror = projectionMirror,
-        interruptSource = pageFactory.createInterruptSource(),
+        interruptSource = com.opensab.cluster.combineInterruptSources(
+            crashInterruptSource,
+            pageFactory.createInterruptSource(),
+            garageInterruptSource,
+        ),
         pageVoice = pageVoice,
         cuePlayer = cuePlayer
     )
@@ -301,7 +317,8 @@ object OrchestratorModule {
      * The engine and the five sources, engine first so the carousel exists before anything tries
      * to redraw it. The music source is followed by the auto-resume that tells it to play. Then the
      * status bar translators, after the sources they read. Then the known
-     * vehicle, the single owner of saving a motorcycle the scanner paired. Owned by
+     * vehicle, the single owner of saving a motorcycle the scanner paired. Then the ride log, last so
+     * it closes first. Owned by
      * [com.opensab.sab.session.SabSessionController]: the only class that starts and stops them.
      */
     @Provides
@@ -317,7 +334,13 @@ object OrchestratorModule {
         indicators: @JvmSuppressWildcards List<IndicatorTranslator>,
         vehicleRepository: VehicleRepository,
         settingsRepository: SettingsRepository,
-        favoriteMediaRepository: FavoriteMediaRepository
+        favoriteMediaRepository: FavoriteMediaRepository,
+        messageAiCoordinator: MessageAiCoordinator,
+        localAiEngine: LocalAiEngine,
+        rideRecorder: RideRecorder,
+        rideSink: RideCommandSink,
+        crashDetectionParticipant: com.opensab.cluster.safety.CrashDetectionParticipant,
+        garageGeofenceParticipant: com.opensab.cluster.garage.GarageGeofenceParticipant,
     ): List<SessionParticipant> = listOf(
         EngineParticipant(baseStateManager, inputDispatcher),
         StartStopParticipant("music", musicManager::start, musicManager::stop),
@@ -328,12 +351,22 @@ object OrchestratorModule {
                 status = musicManager.currentState.value.status
             )
         },
+        com.opensab.cluster.AutoPauseMusicParticipant(
+            musicManager = musicManager,
+            enabled = settingsRepository.settingsFlow
+                .map { it.autoPauseMusicOnDisconnect }
+                .distinctUntilChanged()
+        ),
         StartStopParticipant("navigation", navManager::start, navManager::stop),
         StartStopParticipant("call", callManager::start, callManager::stop),
         StartStopParticipant("weather", weatherSource::start, weatherSource::stop),
         StartStopParticipant("message", messageSource::start, messageSource::stop),
+        LocalAiSessionParticipant(messageAiCoordinator, localAiEngine),
         IndicatorsParticipant(indicators),
-        KnownVehicleParticipant(vehicleRepository)
+        KnownVehicleParticipant(vehicleRepository),
+        crashDetectionParticipant,
+        garageGeofenceParticipant,
+        RideParticipant(rideRecorder, RideModule.retentionOf(rideSink, settingsRepository))
     )
 
     @Provides

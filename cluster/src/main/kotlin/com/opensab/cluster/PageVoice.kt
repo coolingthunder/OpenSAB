@@ -11,7 +11,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -47,21 +51,17 @@ class PageVoice(
     private val synthesizer: SpeechSynthesizer,
     private val audioFocus: AudioFocus,
     private val verbosity: () -> VoiceVerbosity,
-    private val inCall: () -> Boolean,
+    private val inCall: Flow<Boolean>,
     private val releaseDebounce: Duration = RELEASE_DEBOUNCE,
     private val sessionScope: CoroutineScope
 ) {
-    /** Guards the three fields below; nothing reads or writes them outside it. */
+    /** Guards the lease and its release timer; nothing reads or writes them outside it. */
     private val leaseMutex = Mutex()
     private var activeLease: AudioFocusLease? = null
     private var releaseJob: Job? = null
 
-    /**
-     * Set by [stop] so a script cut by that same `stop()` does not schedule a release after the
-     * lease is gone. Cleared by the next [say]: this instance outlives the session (it is a
-     * singleton of the graph), so the next session has to be able to speak again.
-     */
-    private var isStopped = false
+    /** Only the latest script may release the shared lease. */
+    private var generation = 0L
 
     /** Suspends until the whole script has been said, or until the caller is cancelled. */
     suspend fun say(script: List<SpeechRequest>) {
@@ -69,27 +69,41 @@ class PageVoice(
         val currentVerbosity = verbosity()
         if (currentVerbosity == VoiceVerbosity.NONE) return
 
-        if (inCall()) {
+        if (inCall.first()) {
             withContext(NonCancellable) { leaseMutex.withLock { releaseNow() } }
             return
         }
 
-        leaseMutex.withLock {
-            isStopped = false
+        val leaseGeneration = leaseMutex.withLock {
             releaseJob?.cancel()
             releaseJob = null
             if (activeLease == null) {
                 activeLease = audioFocus.request(AudioFocusKind.TRANSIENT_MAY_DUCK)
             }
+            ++generation
         }
 
+        var interrupted = false
         try {
-            for (request in script) {
-                if (inCall()) break
-                val text = resolver.resolve(request, currentVerbosity)
-                if (text.isNotBlank()) {
-                    synthesizer.speak(text, request.locale)
+            coroutineScope {
+                val speech = launch(start = CoroutineStart.LAZY) {
+                    for (request in script) {
+                        if (inCall.first()) {
+                            interrupted = true
+                            break
+                        }
+                        val text = resolver.resolve(request, currentVerbosity)
+                        if (text.isNotBlank()) synthesizer.speak(text, request.locale)
+                    }
                 }
+                val watcher = launch(start = CoroutineStart.UNDISPATCHED) {
+                    if (inCall.firstOrNull { it } == true) {
+                        interrupted = true
+                        speech.cancel()
+                    }
+                }
+                speech.join()
+                watcher.cancel()
             }
         } finally {
             // Runs on cancellation too, which is the common path: every move of the cursor cancels
@@ -97,7 +111,9 @@ class PageVoice(
             // coroutine is being torn down; the `CancellationException` leaves untouched.
             withContext(NonCancellable) {
                 leaseMutex.withLock {
-                    if (!isStopped) scheduleRelease()
+                    if (generation == leaseGeneration) {
+                        if (interrupted) releaseNow() else scheduleRelease(leaseGeneration)
+                    }
                 }
             }
         }
@@ -111,7 +127,6 @@ class PageVoice(
         sessionScope.launch(start = CoroutineStart.UNDISPATCHED) {
             withContext(NonCancellable) {
                 leaseMutex.withLock {
-                    isStopped = true
                     releaseNow()
                 }
             }
@@ -119,12 +134,12 @@ class PageVoice(
     }
 
     /** Caller holds [leaseMutex]. */
-    private fun scheduleRelease() {
+    private fun scheduleRelease(leaseGeneration: Long) {
         releaseJob?.cancel()
         releaseJob = sessionScope.launch {
             delay(releaseDebounce)
             leaseMutex.withLock {
-                if (isActive && !isStopped) {
+                if (isActive && generation == leaseGeneration) {
                     activeLease?.abandon()
                     activeLease = null
                 }
@@ -134,6 +149,7 @@ class PageVoice(
 
     /** Caller holds [leaseMutex]. */
     private fun releaseNow() {
+        generation++
         releaseJob?.cancel()
         releaseJob = null
         activeLease?.abandon()

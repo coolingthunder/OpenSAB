@@ -300,34 +300,27 @@ class SabSessionController(
         var bonded = false
         // Not runCatchingCancellable: a withTimeout inside the pipeline throws a
         // CancellationException into this still-active coroutine, and that one is a failed attempt.
-        val outcome = try {
+        try {
             bonder.ensureBonded(session.macAddress).getOrThrow()
             bonded = true
             val transport = links.open(session.macAddress).getOrElse { cause ->
                 throw TransportUnreachableException(session.macAddress, cause)
             }
-            pipeline.open(session, transport) { step ->
+            val connected = pipeline.open(session, transport) { step ->
                 if (liveSession === session) {
                     _state.value = SabSessionState.Connecting(step)
                 }
-            }.let { Result.success(it) }
-        } catch (error: Throwable) {
-            if (error.isCancellationOfTheCaller()) {
-                // The session was closed out from under this attempt — a Disconnect mid-bond, or
-                // REPLACED by another Start. Whoever closed it already published the state.
-                attemptJob = null
-                throw error
             }
-            Result.failure(error)
-        }
-        outcome.onSuccess { connected ->
-            attemptJob = null
-            if (liveSession !== session) return@onSuccess
+            if (liveSession !== session || session.isClosed) return
             session.connected = connected
-            participants.forEach { participant ->
-                participant.onSessionStarted(session)
-                session.onClose(participant.name) { participant.onSessionClosing(session) }
+            session.confined {
+                participants.forEach { participant ->
+                    if (liveSession !== session || session.isClosed) return@confined
+                    session.onClose(participant.name) { participant.onSessionClosing(session) }
+                    participant.onSessionStarted(session)
+                }
             }
+            if (liveSession !== session || session.isClosed) return
             Log.i(
                 "SabSession #%d started %d participants: %s",
                 session.id,
@@ -336,8 +329,8 @@ class SabSessionController(
             )
             _state.value = connected
             pipeline.announceOpened(session)
-        }.onFailure { error ->
-            attemptJob = null
+        } catch (error: Throwable) {
+            if (error.isCancellationOfTheCaller()) throw error
             Log.e(error, "Connection pipeline failed, tearing down partial session")
             commands.trySend(Work.Close(session, CloseReason.PIPELINE_FAILED, failure = error, retriable = bonded))
         }

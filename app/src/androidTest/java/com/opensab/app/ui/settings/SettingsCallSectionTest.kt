@@ -11,6 +11,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.opensab.app.R
 import com.opensab.domain.settings.AppSettings
+import com.opensab.domain.settings.InboundCallMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Rule
@@ -18,8 +19,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Only the calls switch: the call access row lives on the permissions screen, covered by
- * `PermissionStatusTest` and `PermissionsViewModelTest`.
+ * Verifies navigating from the Settings hub into Calls & messages and switching the inbound call
+ * mode selector.
  */
 @RunWith(AndroidJUnit4::class)
 class SettingsCallSectionTest {
@@ -31,27 +32,31 @@ class SettingsCallSectionTest {
         get() = ApplicationProvider.getApplicationContext()
 
     @Test
-    fun theInterceptSwitchEmitsAnUpdate() {
+    fun selectingAlertCallsFromHubEmitsAnUpdate() {
         var emittedIntent: SettingsUiIntent? = null
         composeTestRule.setContent {
             SettingsScreen(
-                state = SettingsUiState(settings = AppSettings(interceptIncomingCalls = false)),
+                state = SettingsUiState(settings = AppSettings(inboundCallMode = InboundCallMode.IGNORE)),
                 onIntent = { emittedIntent = it }
             )
         }
 
-        val interceptTitle = context.getString(R.string.settings_intercept_calls_title)
+        val callsMessagesHub = context.getString(R.string.settings_hub_calls_messages_title)
         composeTestRule
             .onNode(hasScrollAction())
-            .performScrollToNode(hasText(interceptTitle))
-
+            .performScrollToNode(hasText(callsMessagesHub))
         composeTestRule
-            .onNodeWithText(interceptTitle)
+            .onNodeWithText(callsMessagesHub)
+            .performClick()
+
+        val alertOption = context.getString(R.string.settings_inbound_calls_alert)
+        composeTestRule
+            .onNodeWithText(alertOption)
             .performClick()
 
         val update = emittedIntent as? SettingsUiIntent.UpdateSettings
         assertNotNull("Expected an UpdateSettings intent", update)
-        val newSettings = update!!.transform(AppSettings(interceptIncomingCalls = false))
-        assertEquals(true, newSettings.interceptIncomingCalls)
+        val newSettings = update!!.transform(AppSettings(inboundCallMode = InboundCallMode.IGNORE))
+        assertEquals(InboundCallMode.ALERT, newSettings.inboundCallMode)
     }
 }

@@ -10,7 +10,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
@@ -35,10 +36,15 @@ class CueSessionAnnouncer(
     private val settle: Duration
 ) : SessionAnnouncer {
 
-    private val announcedSessionId = AtomicLong(NO_SESSION)
+    private var announcedSessionId = NO_SESSION
+    private var pending: Job? = null
+    private var pendingId = NO_SESSION
 
+    @Synchronized
     override fun announceOpened(session: SabSession) {
-        session.scope.launch {
+        pending?.cancel()
+        pendingId = session.id
+        val opening = session.scope.launch(start = CoroutineStart.LAZY) {
             val settled = launch { delay(settle) }
             val waiting = TimeSource.Monotonic.markNow()
             val arrived = withTimeoutOrNull(HEADSET_WAIT) { headset.connected().first { it } }
@@ -48,14 +54,27 @@ class CueSessionAnnouncer(
                 Log.i("Headset output available %d ms after the link came up", waiting.elapsedNow().inWholeMilliseconds)
             }
             settled.join()
-            announcedSessionId.set(session.id)
-            cuePlayer.play(Cue.LINK_UP)
+            synchronized(this@CueSessionAnnouncer) {
+                if (pending !== coroutineContext[Job]) return@launch
+                pending = null
+                announcedSessionId = session.id
+                cuePlayer.play(Cue.LINK_UP)
+            }
         }
+        pending = opening
+        opening.start()
     }
 
+    @Synchronized
     override fun announceClosing(session: SabSession) {
+        if (pendingId == session.id) {
+            val opening = pending
+            pending = null
+            opening?.cancel()
+        }
         if (session.connected == null) return
-        if (announcedSessionId.compareAndSet(session.id, NO_SESSION)) {
+        if (announcedSessionId == session.id) {
+            announcedSessionId = NO_SESSION
             cuePlayer.play(Cue.LINK_DOWN)
         } else {
             Log.i("Link cue %s skipped: %s", Cue.LINK_DOWN, "session #${session.id} closed before its LINK_UP")

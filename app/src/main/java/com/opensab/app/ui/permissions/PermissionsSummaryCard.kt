@@ -26,6 +26,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.opensab.app.R
+import com.opensab.app.ui.common.OpenSabShapes
+import com.opensab.app.ui.common.openSabBorder
 
 @Composable
 internal fun PermissionsSummaryCard(
@@ -70,7 +72,8 @@ internal fun PermissionsSummaryCard(
 
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = OpenSabShapes.Card,
+        border = openSabBorder(),
         colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainerHigh)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {

@@ -284,7 +284,6 @@ class PageProviderConstructionContractTest {
                     recognizer = MockSpeechRecognizer(),
                     directory = dialDirectory,
                     dialer = dialDialer,
-                    livePageFactory = { stubPage() },
                     copy = englishClusterText,
                     volumeSource = dialVolume,
                     activeCall = MutableStateFlow<CallInfo?>(null)

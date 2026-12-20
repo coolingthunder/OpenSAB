@@ -51,7 +51,11 @@ class SessionJournal(
     private val executor: JournalExecutor,
     private val writer: JournalFileWriter,
     private val summarizer: SessionSummarizer,
+    startPending: Boolean = false,
 ) : JournalSink, JournalReader, Closeable {
+
+    private enum class RecordingState { PENDING, ENABLED, DISABLED }
+    private data class PendingEntry(val entry: JournalEntry, val zone: ZoneId)
 
     private val writeLock = Any()
     private val router = SessionFileRouter()
@@ -63,6 +67,13 @@ class SessionJournal(
     private var dropped = 0
     private var droppedFrom: Instant? = null
     private var droppedTo: Instant? = null
+
+    // Checked lock-free as a fast path in append(), and read/mutated under writeLock so startup
+    // entries are buffered until settings load and toggling off closes any open session cleanly.
+    @Volatile
+    private var recordingState: RecordingState =
+        if (startPending) RecordingState.PENDING else RecordingState.ENABLED
+    private val pendingEntries = ArrayDeque<PendingEntry>()
 
     // Every append() adds to this under writeLock; retain() resyncs it from disk after deleting, on the executor.
     private val usedBytes = AtomicLong(0)
@@ -99,14 +110,60 @@ class SessionJournal(
         }
     }
 
-    override fun append(priority: Char, tag: String, message: String) {
+    /**
+     * Enables or disables writing new journal entries. When started in pending mode, the first
+     * `true` flushes buffered startup entries in order and the first `false` discards them with
+     * zero disk writes. Turning recording off later closes any currently open session so it is
+     * summarized immediately instead of staying truncated until restart. Previously recorded
+     * sessions remain readable and exportable through [JournalReader].
+     */
+    fun setEnabled(enabled: Boolean) {
         synchronized(writeLock) {
+            when (recordingState) {
+                RecordingState.PENDING -> {
+                    if (enabled) {
+                        recordingState = RecordingState.ENABLED
+                        while (pendingEntries.isNotEmpty()) {
+                            val buffered = pendingEntries.removeFirst()
+                            run(router.route(buffered.entry), buffered.entry.instant, buffered.zone)
+                        }
+                    } else {
+                        recordingState = RecordingState.DISABLED
+                        pendingEntries.clear()
+                    }
+                }
+                RecordingState.ENABLED -> {
+                    if (!enabled) {
+                        recordingState = RecordingState.DISABLED
+                        val now = clock.instant().truncatedTo(ChronoUnit.MILLIS)
+                        val zone = zone()
+                        run(router.closeOpen(), now, zone)
+                    }
+                }
+                RecordingState.DISABLED -> {
+                    if (enabled) {
+                        recordingState = RecordingState.ENABLED
+                    }
+                }
+            }
+        }
+    }
+
+    override fun append(priority: Char, tag: String, message: String) {
+        if (recordingState == RecordingState.DISABLED) return
+        synchronized(writeLock) {
+            if (recordingState == RecordingState.DISABLED) return
             // Android's clock reads microseconds; the file speaks milliseconds everywhere, and the
             // header prints this very instant as it is.
             val now = clock.instant().truncatedTo(ChronoUnit.MILLIS)
             val zone = zone()
             val entry = JournalEntry.at(now, zone, priority, tag, message)
-            run(router.route(entry), now, zone)
+            if (recordingState == RecordingState.PENDING) {
+                if (pendingEntries.size >= MAX_PENDING_ENTRIES) pendingEntries.removeFirst()
+                pendingEntries.addLast(PendingEntry(entry, zone))
+            } else {
+                run(router.route(entry), now, zone)
+            }
         }
     }
 
@@ -394,11 +451,17 @@ class SessionJournal(
     private fun summaryFile(log: File) = File(log.parentFile, "${log.nameWithoutExtension}.json")
 
     companion object {
+        private const val MAX_PENDING_ENTRIES = 256
         private val MISSING_CLOSED_AFTER: Duration = Duration.ofSeconds(10)
         private val CLOCK: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.US)
         private val OFFSET: DateTimeFormatter = DateTimeFormatter.ofPattern("xxx", Locale.US)
 
-        fun create(root: File, exportDir: File, limitBytes: () -> Long): SessionJournal = SessionJournal(
+        fun create(
+            root: File,
+            exportDir: File,
+            startPending: Boolean = false,
+            limitBytes: () -> Long,
+        ): SessionJournal = SessionJournal(
             root = root,
             exportDir = exportDir,
             clock = Clock.systemUTC(),
@@ -407,6 +470,7 @@ class SessionJournal(
             executor = JournalExecutor.singleThread(),
             writer = JournalFileWriter.APPENDING,
             summarizer = SessionSummarizer(),
+            startPending = startPending,
         )
     }
 }

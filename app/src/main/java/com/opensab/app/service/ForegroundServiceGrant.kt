@@ -26,16 +26,34 @@ class ForegroundServiceGrant(private val sdkInt: Int) {
     private val _type = MutableStateFlow<Int?>(null)
     val type: StateFlow<Int?> = _type.asStateFlow()
 
+    private val _locationGranted = MutableStateFlow(false)
+
+    /**
+     * True while the service holds a location type the system honours: what the ride recorder waits
+     * for before asking for a single fix. Same rule as the microphone, see [microphoneUsable].
+     */
+    val locationGranted: StateFlow<Boolean> = _locationGranted.asStateFlow()
+
     @Volatile
     private var startedVisible = false
 
     fun publish(obtained: Int, startedVisible: Boolean) {
         this.startedVisible = startedVisible
         _type.value = obtained
+        _locationGranted.value = locationUsable()
     }
 
     fun clear() {
         _type.value = null
+        _locationGranted.value = false
+    }
+
+    /** Below Android 10 a service has no types; from 11, as for the microphone, a background start is silenced. */
+    fun locationUsable(): Boolean {
+        if (sdkInt < Build.VERSION_CODES.Q) return _type.value != null
+        val granted = _type.value ?: return false
+        if (granted and ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION == 0) return false
+        return sdkInt < Build.VERSION_CODES.R || sdkInt >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE || startedVisible
     }
 
     /** Below Android 11 the microphone has no foreground rule at all. */
@@ -54,6 +72,7 @@ class ForegroundServiceGrant(private val sdkInt: Int) {
         val granted = _type.value ?: return false
         if (wanted and granted.inv() != 0) return true
         if (sdkInt < Build.VERSION_CODES.R) return false
+        if (wanted and ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION != 0 && !locationUsable()) return true
         if (wanted and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE == 0) return false
         return !microphoneUsable()
     }

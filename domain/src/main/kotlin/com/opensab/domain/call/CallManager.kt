@@ -178,7 +178,7 @@ class DefaultCallManager(
                 status = parsed.status
             ) ?: parsed.copy(timestamp = nowMillis())
         } else {
-            Log.d("Call from %s (%s)", parsed.callerName, parsed.status)
+            Log.d("Call from [redacted] (%s)", parsed.status)
             val previousKey = currentKey
             val previous = _activeCall.value
             val previousCommands = commands
@@ -199,7 +199,7 @@ class DefaultCallManager(
     private fun onRemoved(key: String) {
         if (heldCalls.remove(key) != null) return
         if (key != currentKey) return
-        Log.d("Call %s is gone", key)
+        Log.d("Call [redacted] is gone")
         val underneath = heldCalls.keys.lastOrNull() ?: return forget()
         val held = heldCalls.getValue(underneath)
         heldCalls.remove(underneath)

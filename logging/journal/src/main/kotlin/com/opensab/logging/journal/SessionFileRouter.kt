@@ -94,6 +94,22 @@ class SessionFileRouter(
         return actions
     }
 
+    /**
+     * Closes any open or draining sessions as [CloseKind.TRUNCATED] and clears the prologue buffer
+     * so entries recorded before disabling never leak into a later session.
+     */
+    fun closeOpen(): List<RouteAction> {
+        val actions = mutableListOf<RouteAction>()
+        draining?.let { actions += RouteAction.Close(it, CloseKind.TRUNCATED) }
+        draining = null
+        drainingSince = null
+        current?.let { actions += RouteAction.Close(it, CloseKind.TRUNCATED) }
+        current = null
+        closingAt = null
+        prologueBuffer.clear()
+        return actions
+    }
+
     private fun closeIfOverdue(now: Instant, actions: MutableList<RouteAction>) {
         val drained = draining
         val drainedSince = drainingSince

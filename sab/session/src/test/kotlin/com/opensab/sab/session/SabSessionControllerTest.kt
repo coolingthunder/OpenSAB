@@ -60,6 +60,45 @@ class SabSessionControllerTest {
     )
 
     @Test
+    fun disconnectDuringStartupRollsBackBeforeNextParticipant() = runTest {
+        lateinit var controller: SabSessionController
+        var closed = false
+        val first = object : SessionParticipant {
+            override val name = "first"
+            override fun onSessionStarted(session: SabSession) {
+                controller.submit(SessionCommand.Disconnect(SessionOrigin.DASHBOARD, 2))
+                runCurrent()
+            }
+
+            override fun onSessionClosing(session: SabSession) {
+                closed = true
+            }
+        }
+        val next = RecordingParticipant("next")
+        controller = controller(participants = listOf(first, next))
+        controller.submit(SessionCommand.Start(MAC, SessionOrigin.RECEIVER, 1))
+        runCurrent()
+        assertTrue(closed)
+        assertTrue(next.startCalls.isEmpty())
+        assertEquals(SabSessionState.Disconnected, controller.state.value)
+    }
+
+    @Test
+    fun participantFailureRollsBackStartup() = runTest {
+        val first = RecordingParticipant("first")
+        val broken = object : SessionParticipant {
+            override val name = "broken"
+            override fun onSessionStarted(session: SabSession) = error("failed startup")
+            override fun onSessionClosing(session: SabSession) = Unit
+        }
+        val controller = controller(pipeline = FakeSessionPipeline(), participants = listOf(first, broken))
+        controller.submit(SessionCommand.Start(MAC, SessionOrigin.RECEIVER, 1))
+        runCurrent()
+        assertFalse(first.started)
+        assertTrue(controller.state.value is SabSessionState.Error)
+    }
+
+    @Test
     fun `a start opens one session and publishes its steps then Connected`() = runTest {
         // A StateFlow conflates: the fakes below never suspend, so every Connecting value the
         // controller sets lands and is overwritten before a collector ever gets scheduled to see

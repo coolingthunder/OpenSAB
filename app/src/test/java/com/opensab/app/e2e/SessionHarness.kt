@@ -1,11 +1,20 @@
 package com.opensab.app.e2e
 
+import kotlinx.coroutines.flow.flowOf
 import com.opensab.domain.settings.VoiceVerbosity
 import androidx.lifecycle.ViewModelStore
 import com.opensab.app.ble.GattTransportFactory
 import com.opensab.app.di.MessageModule
 import com.opensab.app.di.NotificationModule
 import com.opensab.app.di.OrchestratorModule
+import com.opensab.app.di.RideModule
+import com.opensab.domain.ride.BatteryState
+import com.opensab.domain.ride.DeviceConditions
+import com.opensab.domain.ride.RideRecorder
+import com.opensab.domain.ride.store.FileRideStore
+import java.io.File
+import java.nio.file.Files
+import kotlinx.coroutines.flow.emptyFlow
 import com.opensab.app.di.SessionModule
 import com.opensab.app.service.SessionLauncher
 import com.opensab.app.source.music.InMemoryFavoriteMediaRepository
@@ -34,10 +43,8 @@ import com.opensab.domain.audio.FakeHeadsetPresence
 import com.opensab.domain.audio.MockCuePlayer
 import com.opensab.domain.audio.NoAudioFocus
 import com.opensab.domain.autoconnect.AclPresence
-import com.opensab.domain.call.CallManager
 import com.opensab.domain.call.CallNotificationDriver
 import com.opensab.domain.call.MockCallDialer
-import com.opensab.domain.call.RecordingTelecomAdapter
 import com.opensab.domain.contacts.MockCallMenuAccess
 import com.opensab.domain.contacts.MockContactDirectory
 import com.opensab.domain.message.MessageSource
@@ -92,6 +99,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -131,12 +139,13 @@ class SessionHarness(
      */
     linkSettle: Duration = Duration.ZERO,
     /** One attempt and no retry unless the test is about the retry. */
-    reconnect: ReconnectPolicy = ReconnectPolicy.NONE
+    reconnect: ReconnectPolicy = ReconnectPolicy.NONE,
+    /** Where the ride log writes; a fresh temporary directory unless the test reads it. */
+    val rideRoot: File = Files.createTempDirectory("rides").toFile().apply { deleteOnExit() },
 ) {
 
     // --- Platform leaves -----------------------------------------------------------------------
 
-    val telecom = RecordingTelecomAdapter()
     val volume = RecordingVolumeSource()
     val media = MockMediaControllerAdapter()
     val cts = FakeCtsServer()
@@ -223,8 +232,32 @@ class SessionHarness(
     val music: MusicManager =
         OrchestratorModule.provideMusicManager(media)
     val nav: NavigationManager = OrchestratorModule.provideNavManager(navigationBus)
-    val calls: CallManager =
+    val calls =
         OrchestratorModule.provideDefaultCallManager(NoAudioFocus, callBus)
+
+    // --- The ride log --------------------------------------------------------------------------
+
+    /** The receiver: a test emits fixes here. */
+    val ridePositions = FakeRidePositions()
+
+    /** Whether the foreground service holds the location type. */
+    val rideLocationGranted = MutableStateFlow(true)
+
+    private var rideIds = 0
+    val rideStore: FileRideStore = FileRideStore(rideRoot, sessionScope) { "ride-${rideIds++}" }
+    val rideRecorder: RideRecorder = RideModule.provideRideRecorder(
+        sink = rideStore,
+        positions = ridePositions,
+        pressure = { emptyFlow() },
+        conditions = DeviceConditions(
+            battery = MutableStateFlow(BatteryState(percent = 80, charging = false)),
+            screenOn = MutableStateFlow(true),
+            locationGranted = rideLocationGranted,
+            gnssAvailable = MutableStateFlow(true),
+        ),
+        signals = RideModule.provideRideSignals(weather, calls, nav, music, message),
+        settingsRepository = settings,
+    )
 
     /**
      * Built by the same factory as the app's graph, so the `indicators` participant lights exactly
@@ -269,7 +302,7 @@ class SessionHarness(
         callManager = calls,
         weatherSource = weather,
         messageSource = message,
-        telecomAdapter = telecom,
+        telecomAdapter = calls,
         volumeSource = volume,
         speechRecognizer = recognizer,
         contactDirectory = contactDirectory,
@@ -285,7 +318,27 @@ class SessionHarness(
         handlebarVolumeControl = volumeControlOn,
         inboundCallMode = settings.settingsFlow.map { it.inboundCallMode }.distinctUntilChanged(),
         inboundMessageMode = settings.settingsFlow.map { it.inboundMessageMode }.distinctUntilChanged(),
-        presentation = ClusterPresentation(clusterResolver, captionResolver)
+        presentation = ClusterPresentation(clusterResolver, captionResolver),
+        replyQuickReplies = quickReplies,
+        summaryLookup = com.opensab.cluster.ai.NoOpMessageSummaryLookup,
+        onChoosingStateChanged = {},
+    )
+
+    private val latestSafetySettings = settings.settingsFlow
+        .map { it.safety }
+        .distinctUntilChanged()
+        .stateIn(sessionScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, com.opensab.domain.safety.CrashAlertSettings())
+
+    val crashAlertController = com.opensab.cluster.safety.CrashAlertController(
+        smsSender = smsSender,
+        cuePlayer = wrappedCuePlayer,
+        currentSettings = { latestSafetySettings.value },
+    )
+
+    val garagePromptController = com.opensab.cluster.garage.GaragePromptController(
+        webhookClient = { _, _ -> com.opensab.domain.garage.GarageTriggerResult.Success(200) },
+        secretStore = com.opensab.domain.garage.InMemoryGarageSecretStore(),
+        cuePlayer = wrappedCuePlayer,
     )
 
     val engine: BaseStateManager = OrchestratorModule.provideBaseStateManager(
@@ -294,9 +347,11 @@ class SessionHarness(
         capabilities = capabilities,
         activeIndicators = indicators,
         projectionMirror = mirror,
-        pageVoice = PageVoice(speechResolver, spoken, sessionScope = sessionScope, audioFocus = NoAudioFocus, verbosity = { VoiceVerbosity.STANDARD }, inCall = { false }),
+        pageVoice = PageVoice(speechResolver, spoken, sessionScope = sessionScope, audioFocus = NoAudioFocus, verbosity = { VoiceVerbosity.STANDARD }, inCall = flowOf(false)),
         cuePlayer = wrappedCuePlayer,
-        pageFactory = pageFactory
+        pageFactory = pageFactory,
+        crashInterruptSource = com.opensab.cluster.safety.CrashInterruptSource(crashAlertController),
+        garageInterruptSource = com.opensab.cluster.garage.GarageInterruptSource(garagePromptController),
     )
     val liveSessionLinkHolder = LiveSessionLinkHolder()
     val sabModeWatchdog = SabModeWatchdog(timeout = 10.seconds)
@@ -339,8 +394,29 @@ class SessionHarness(
         messageSource = message,
         indicators = indicatorTranslators,
         vehicleRepository = vehicles,
-        settingsRepository = FakeSettingsRepository(),
-        favoriteMediaRepository = InMemoryFavoriteMediaRepository()
+        settingsRepository = settings,
+        favoriteMediaRepository = InMemoryFavoriteMediaRepository(),
+        messageAiCoordinator = com.opensab.cluster.ai.MessageAiCoordinator(
+            engine = com.opensab.domain.ai.NoOpLocalAiEngine,
+            settings = settings.settingsFlow.map { it.ai }.distinctUntilChanged(),
+            currentMessage = message.currentMessage,
+            canReply = message.canReply,
+            fixedQuickReplies = quickReplies,
+        ),
+        localAiEngine = com.opensab.domain.ai.NoOpLocalAiEngine,
+        rideRecorder = rideRecorder,
+        rideSink = rideStore,
+        crashDetectionParticipant = com.opensab.cluster.safety.CrashDetectionParticipant(
+            controller = crashAlertController,
+            settings = settings.settingsFlow.map { it.safety }.distinctUntilChanged(),
+            accelerometerSource = { emptyFlow() },
+        ),
+        garageGeofenceParticipant = com.opensab.cluster.garage.GarageGeofenceParticipant(
+            controller = garagePromptController,
+            settings = settings.settingsFlow.map { it.garage }.distinctUntilChanged(),
+            locationGranted = rideLocationGranted,
+            positionSource = ridePositions,
+        ),
     )
 
     /**

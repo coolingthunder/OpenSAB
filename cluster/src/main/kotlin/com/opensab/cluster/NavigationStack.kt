@@ -85,6 +85,13 @@ class NavigationStack<T : Any> {
     /** Injects a page in the absolute priority stack. */
     fun interrupt(item: T) {
         synchronized(lock) {
+            if (interruptStack.isEmpty()) {
+                while (defaultStack.size > 1 &&
+                    (defaultStack.last() as? PageProvider)?.onResumeBehavior == ResumeBehavior.DISCARD
+                ) {
+                    defaultStack.removeLast()
+                }
+            }
             interruptStack.addLast(item)
         }
     }

@@ -25,6 +25,8 @@ class DataStoreSettingsRepository(
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
+        // An enum value a newer app wrote falls back to its default instead of failing the whole read.
+        coerceInputValues = true
     }
 
     override val settingsFlow: Flow<AppSettings> = dataStore.data.map { preferences ->

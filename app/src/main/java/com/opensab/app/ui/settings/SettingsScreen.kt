@@ -1,8 +1,13 @@
 package com.opensab.app.ui.settings
 
 import android.content.res.Configuration
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.calculateEndPadding
@@ -14,6 +19,18 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Directions
+import androidx.compose.material.icons.filled.Garage
+import androidx.compose.material.icons.filled.HealthAndSafety
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Route
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material.icons.filled.TwoWheeler
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -26,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -40,22 +58,29 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.opensab.app.R
 import com.opensab.app.theme.OpenSABTheme
+import com.opensab.app.ui.update.hasActionableUpdate
+import com.opensab.domain.settings.InboundCallMode
+import com.opensab.domain.settings.InboundMessageMode
 import com.opensab.domain.settings.TemperatureUnit
 import com.opensab.domain.settings.ThemeMode
 import com.opensab.domain.settings.Tunable
 import com.opensab.domain.settings.resolveQuickReplies
 import com.opensab.domain.settings.resolveTemperatureUnit
+import com.opensab.domain.update.AppUpdateState
 import com.opensab.sab.session.vehicle.KnownVehicle
-
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     state: SettingsUiState,
     onIntent: (SettingsUiIntent) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    initialSubScreen: SettingsSubScreen? = null,
+    onExitSubScreen: (() -> Unit)? = null,
+    onOpenUpdates: () -> Unit = {},
 ) {
     val settings = state.settings
+    var activeSubScreen by rememberSaveable { mutableStateOf(initialSubScreen) }
     var vehicleToDelete by remember { mutableStateOf<KnownVehicle?>(null) }
     var vehicleToEdit by remember { mutableStateOf<KnownVehicle?>(null) }
     var showResetKeysDialog by remember { mutableStateOf(false) }
@@ -64,7 +89,20 @@ fun SettingsScreen(
     var showTemperatureDialog by remember { mutableStateOf(false) }
     var showMusicAppDialog by remember { mutableStateOf(false) }
     var showQuickRepliesDialog by remember { mutableStateOf(false) }
+    var showCreditsSheet by remember { mutableStateOf(false) }
     var tunableBeingEdited by remember { mutableStateOf<Tunable?>(null) }
+
+    val exitSubScreen: () -> Unit = {
+        if (onExitSubScreen != null && activeSubScreen == initialSubScreen) {
+            onExitSubScreen()
+        } else {
+            activeSubScreen = null
+        }
+    }
+
+    BackHandler(enabled = activeSubScreen != null) {
+        exitSubScreen()
+    }
 
     // Several permissions can only change outside the app, so the count is re-read on the way
     // back to the foreground rather than observed.
@@ -76,26 +114,22 @@ fun SettingsScreen(
         modifier = modifier.fillMaxSize(),
         topBar = {
             TopAppBar(
-                title = {
-                    Column {
-                        Text(stringResource(R.string.settings_title), fontWeight = FontWeight.Bold)
-                        Text(
-                            stringResource(R.string.settings_subtitle),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                navigationIcon = {
+                    if (activeSubScreen != null) {
+                        IconButton(onClick = exitSubScreen) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = stringResource(R.string.settings_hub_back),
+                            )
+                        }
                     }
                 },
-                navigationIcon = {
-                    IconButton(onClick = { onIntent(SettingsUiIntent.NavigateBack) }) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.cd_back)
-                        )
-                    }
+                title = {
+                    val titleRes = activeSubScreen?.titleRes ?: R.string.settings_title
+                    Text(stringResource(titleRes), fontWeight = FontWeight.Bold)
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
+                    containerColor = MaterialTheme.colorScheme.background
                 )
             )
         },
@@ -104,114 +138,155 @@ fun SettingsScreen(
         contentWindowInsets = WindowInsets.safeDrawing
     ) { paddingValues ->
         val layoutDirection = LocalLayoutDirection.current
-
-        // The insets do not go on the modifier: padding the list would clip its viewport and the
-        // cards would stop dead at the navigation bar. They go on contentPadding, so the first and
-        // last card rest clear of the bars and everything in between scrolls under them.
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .consumeWindowInsets(paddingValues)
-                .padding(
-                    start = paddingValues.calculateStartPadding(layoutDirection) + 16.dp,
-                    end = paddingValues.calculateEndPadding(layoutDirection) + 16.dp
-                ),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-            contentPadding = PaddingValues(
-                top = paddingValues.calculateTopPadding() + 12.dp,
-                bottom = paddingValues.calculateBottomPadding() + 32.dp
+        val listModifier = Modifier
+            .fillMaxSize()
+            .consumeWindowInsets(paddingValues)
+            .padding(
+                start = paddingValues.calculateStartPadding(layoutDirection) + 16.dp,
+                end = paddingValues.calculateEndPadding(layoutDirection) + 16.dp
             )
-        ) {
-            // Section: Permissions. First because it explains why anything else is not working.
-            item {
-                PermissionsSection(permissions = state.permissions, onIntent = onIntent)
-            }
+        val contentPadding = PaddingValues(
+            top = paddingValues.calculateTopPadding() + 12.dp,
+            bottom = paddingValues.calculateBottomPadding() + 32.dp
+        )
 
-            // Section: Connectivity & Auto-connect
-            item {
-                ConnectivitySection(
-                    settings = settings,
+        AnimatedContent(
+            targetState = activeSubScreen,
+            transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(110)) },
+            label = "settingsSubScreen",
+        ) { subScreen ->
+            if (subScreen == null) {
+                SettingsHubContent(
+                    state = state,
                     onIntent = onIntent,
-                    onResetKeys = { showResetKeysDialog = true },
-                    onEditTunable = { tunableBeingEdited = it }
+                    onOpenSubScreen = { activeSubScreen = it },
+                    onOpenUpdates = onOpenUpdates,
+                    onOpenCredits = { showCreditsSheet = true },
+                    modifier = listModifier,
+                    contentPadding = contentPadding,
                 )
-            }
+            } else {
+                LazyColumn(
+                    modifier = listModifier,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = contentPadding,
+                ) {
+                    when (subScreen) {
+                        SettingsSubScreen.BIKE_AND_CONNECTION -> {
+                            item {
+                                PairedVehiclesSection(
+                                    knownVehicles = state.knownVehicles,
+                                    onEdit = { vehicleToEdit = it },
+                                    onDelete = { vehicleToDelete = it }
+                                )
+                            }
+                            item {
+                                ConnectivitySection(
+                                    settings = settings,
+                                    onIntent = onIntent,
+                                    onEditTunable = { tunableBeingEdited = it }
+                                )
+                            }
+                            item {
+                                TimeSection(settings = settings, onIntent = onIntent)
+                            }
+                        }
 
-            // Section: Paired Motorcycles
-            item {
-                PairedVehiclesSection(
-                    knownVehicles = state.knownVehicles,
-                    onEdit = { vehicleToEdit = it },
-                    onDelete = { vehicleToDelete = it }
-                )
-            }
+                        SettingsSubScreen.DISPLAY_AND_CLUSTER -> {
+                            item {
+                                DisplaySection(
+                                    settings = settings,
+                                    onIntent = onIntent,
+                                    onPickTheme = { showThemeDialog = true }
+                                )
+                            }
+                        }
 
-            // Section: Display & Cluster
-            item {
-                DisplaySection(settings = settings, onIntent = onIntent, onPickTheme = { showThemeDialog = true })
-            }
+                        SettingsSubScreen.AUDIO_AND_VOICE -> {
+                            item {
+                                MusicSection(
+                                    state = state,
+                                    onIntent = onIntent,
+                                    onPickMusicApp = { showMusicAppDialog = true }
+                                )
+                            }
+                            item {
+                                SoundCuesSection(settings = settings, onIntent = onIntent)
+                            }
+                            item {
+                                VoiceSection(settings = settings, onIntent = onIntent)
+                            }
+                        }
 
-            // Section: Music & Audio
-            item {
-                MusicSection(state = state, onIntent = onIntent, onPickMusicApp = { showMusicAppDialog = true })
-            }
+                        SettingsSubScreen.CALLS_AND_MESSAGES -> {
+                            item {
+                                CallsSection(settings = settings, onIntent = onIntent)
+                            }
+                            item {
+                                MessagesSection(
+                                    settings = settings,
+                                    onIntent = onIntent,
+                                    onEditQuickReplies = { showQuickRepliesDialog = true },
+                                    onEditTunable = { tunableBeingEdited = it }
+                                )
+                            }
+                        }
 
-            // Section: Navigation & GPS
-            item {
-                NavigationSection(settings = settings, onIntent = onIntent)
-            }
+                        SettingsSubScreen.NAVIGATION_AND_WEATHER -> {
+                            item {
+                                NavigationSection(settings = settings, onIntent = onIntent)
+                            }
+                            item {
+                                WeatherSection(
+                                    settings = settings,
+                                    onPickTemperatureUnit = { showTemperatureDialog = true },
+                                    onEditTunable = { tunableBeingEdited = it }
+                                )
+                            }
+                        }
 
-            // Section: Weather
-            item {
-                WeatherSection(
-                    settings = settings,
-                    onPickTemperatureUnit = { showTemperatureDialog = true },
-                    onEditTunable = { tunableBeingEdited = it }
-                )
-            }
+                        SettingsSubScreen.LOCAL_AI -> {
+                            item {
+                                LocalAiSection(state = state, onIntent = onIntent)
+                            }
+                        }
 
-            // Section: Messages
-            item {
-                MessagesSection(
-                    settings = settings,
-                    onIntent = onIntent,
-                    onEditQuickReplies = { showQuickRepliesDialog = true },
-                    onEditTunable = { tunableBeingEdited = it }
-                )
-            }
+                        SettingsSubScreen.SAFETY -> {
+                            item {
+                                SafetySection(state = state, onIntent = onIntent)
+                            }
+                        }
 
-            // Section: Calls & Telephony
-            item {
-                CallsSection(settings = settings, onIntent = onIntent)
-            }
+                        SettingsSubScreen.GARAGE -> {
+                            item {
+                                GarageSection(state = state, onIntent = onIntent)
+                            }
+                        }
 
-            // Section: Sound Cues
-            item {
-                SoundCuesSection(settings = settings, onIntent = onIntent)
-            }
-
-            // Section: Voice Guidance
-            item {
-                VoiceSection(settings = settings, onIntent = onIntent)
-            }
-
-            // Section: Time Synchronization
-            item {
-                TimeSection(settings = settings, onIntent = onIntent)
-            }
-
-            // Section: Session log. Absent on a release build: there is nothing recorded to show.
-            state.journal?.let { journal ->
-                item {
-                    JournalSection(journal = journal, onIntent = onIntent)
+                        SettingsSubScreen.ADVANCED -> {
+                            state.journal?.let { journal ->
+                                item {
+                                    JournalSection(journal = journal, onIntent = onIntent)
+                                }
+                            }
+                            item {
+                                DiagnosticsSection(
+                                    settings = settings,
+                                    verboseLogging = state.verboseLogging,
+                                    onIntent = onIntent,
+                                    onResetKeys = { showResetKeysDialog = true },
+                                    onResetDefaults = { showResetDefaultsDialog = true }
+                                )
+                            }
+                        }
+                    }
                 }
             }
-
-            // Section: Diagnostics & About
-            item {
-                AboutSection(settings = settings, verboseLogging = state.verboseLogging, onIntent = onIntent, onResetDefaults = { showResetDefaultsDialog = true })
-            }
         }
+    }
+
+    if (showCreditsSheet) {
+        CreditsSheet(onDismiss = { showCreditsSheet = false })
     }
 
     vehicleToEdit?.let { vehicle ->
@@ -225,22 +300,18 @@ fun SettingsScreen(
         )
     }
 
-    // Dialog: Delete Paired Motorcycle
     vehicleToDelete?.let { vehicle ->
         ForgetVehicleDialog(vehicle = vehicle, onIntent = onIntent, onDismiss = { vehicleToDelete = null })
     }
 
-    // Dialog: Reset Session Keys
     if (showResetKeysDialog) {
         ResetSessionKeysDialog(onIntent = onIntent, onDismiss = { showResetKeysDialog = false })
     }
 
-    // Dialog: Reset Defaults
     if (showResetDefaultsDialog) {
         ResetDefaultsDialog(onIntent = onIntent, onDismiss = { showResetDefaultsDialog = false })
     }
 
-    // Dialog: Temperature Unit Selector
     if (showTemperatureDialog) {
         SelectionDialog(
             title = stringResource(R.string.settings_temperature_unit_title),
@@ -258,7 +329,6 @@ fun SettingsScreen(
         )
     }
 
-    // Dialog: Quick Replies
     if (showQuickRepliesDialog) {
         val defaults = stringArrayResource(R.array.default_quick_replies).toList()
         QuickRepliesDialog(
@@ -273,7 +343,6 @@ fun SettingsScreen(
         )
     }
 
-    // Dialog: a wait or an interval the rider may move
     tunableBeingEdited?.let { tunable ->
         TunableDialog(
             tunable = tunable,
@@ -286,7 +355,6 @@ fun SettingsScreen(
         )
     }
 
-    // Dialog: Theme Selector
     if (showThemeDialog) {
         SelectionDialog(
             title = stringResource(R.string.settings_theme_title),
@@ -301,7 +369,6 @@ fun SettingsScreen(
         )
     }
 
-    // Dialog: Music App Selector
     if (showMusicAppDialog) {
         val appOptions = listOf(null) + state.installedMediaApps.map { it.packageName }
         SelectionDialog(
@@ -324,9 +391,223 @@ fun SettingsScreen(
         )
     }
 
-    // Dialog: Cold Start Content Picker
     state.libraryPicker?.let { picker ->
         ColdStartPickerDialog(picker = picker, settings = settings, onIntent = onIntent)
+    }
+}
+
+@Composable
+private fun SettingsHubContent(
+    state: SettingsUiState,
+    onIntent: (SettingsUiIntent) -> Unit,
+    onOpenSubScreen: (SettingsSubScreen) -> Unit,
+    onOpenUpdates: () -> Unit,
+    onOpenCredits: () -> Unit,
+    modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = PaddingValues(),
+) {
+    val settings = state.settings
+    val bikeLabel = state.knownVehicles.firstOrNull()?.displayName?.ifBlank { null }
+        ?: stringResource(R.string.settings_hub_no_bikes)
+    val autoConnectLabel = stringResource(
+        if (settings.autoConnect) R.string.settings_hub_auto_connect_on
+        else R.string.settings_hub_auto_connect_off
+    )
+    val (visibleMenu, totalMenu) = settings.rootMenuCounts()
+    val displaySummary = "${settings.themeMode.localizedLabel()} · " +
+        stringResource(R.string.settings_root_menu_summary, visibleMenu, totalMenu)
+    val rideLogSummary = stringResource(
+        if (settings.rides.enabled) R.string.settings_rides_open_on
+        else R.string.settings_rides_open_off
+    )
+    val musicAppName = state.installedMediaApps.appNameFor(settings.favoriteMediaPackage)
+        ?: stringResource(R.string.media_player_system_default)
+    val audioSummary = "$musicAppName · ${settings.voiceVerbosity.localizedLabel()}"
+    val callModeLabel = stringResource(
+        when (settings.inboundCallMode) {
+            InboundCallMode.ALERT -> R.string.settings_inbound_calls_alert
+            InboundCallMode.IGNORE -> R.string.settings_inbound_calls_ignore
+        }
+    )
+    val messageModeLabel = stringResource(
+        when (settings.inboundMessageMode) {
+            InboundMessageMode.PROMPT -> R.string.settings_inbound_messages_prompt
+            InboundMessageMode.READ_DIRECTLY -> R.string.settings_inbound_messages_read
+            InboundMessageMode.IGNORE -> R.string.settings_inbound_messages_ignore
+        }
+    )
+    val callsMessagesSummary = "$callModeLabel · $messageModeLabel"
+    val tempUnit = resolveTemperatureUnit(
+        settings.temperatureUnit,
+        LocalLocale.current.platformLocale.country
+    )
+    val navLabel = stringResource(
+        if (settings.interceptGpsNotifications) R.string.settings_hub_nav_on
+        else R.string.settings_hub_nav_off
+    )
+    val navWeatherSummary = "$navLabel · ${tempUnit.symbol}"
+    val advancedSummary = stringResource(R.string.settings_hub_advanced_desc)
+
+    LazyColumn(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        contentPadding = contentPadding,
+    ) {
+        item(key = "permissions") {
+            PermissionsSection(permissions = state.permissions, onIntent = onIntent)
+        }
+
+        item(key = "group_bike") {
+            SettingsHubGroup(title = stringResource(R.string.settings_hub_group_bike)) {
+                SettingsHubRow(
+                    icon = Icons.Default.TwoWheeler,
+                    title = stringResource(R.string.settings_hub_bike_title),
+                    subtitle = "$bikeLabel · $autoConnectLabel",
+                    onClick = { onOpenSubScreen(SettingsSubScreen.BIKE_AND_CONNECTION) },
+                )
+                SettingsHubDivider()
+                SettingsHubRow(
+                    icon = Icons.Default.Tv,
+                    title = stringResource(R.string.settings_hub_display_title),
+                    subtitle = displaySummary,
+                    onClick = { onOpenSubScreen(SettingsSubScreen.DISPLAY_AND_CLUSTER) },
+                )
+                SettingsHubDivider()
+                SettingsHubRow(
+                    icon = Icons.Default.Route,
+                    title = stringResource(R.string.settings_rides_title),
+                    subtitle = rideLogSummary,
+                    onClick = { onIntent(SettingsUiIntent.OpenRideLog) },
+                )
+            }
+        }
+
+        item(key = "group_features") {
+            SettingsHubGroup(title = stringResource(R.string.settings_hub_group_features)) {
+                SettingsHubRow(
+                    icon = Icons.Default.MusicNote,
+                    title = stringResource(R.string.settings_hub_audio_title),
+                    subtitle = audioSummary,
+                    onClick = { onOpenSubScreen(SettingsSubScreen.AUDIO_AND_VOICE) },
+                )
+                SettingsHubDivider()
+                SettingsHubRow(
+                    icon = Icons.AutoMirrored.Filled.Chat,
+                    title = stringResource(R.string.settings_hub_calls_messages_title),
+                    subtitle = callsMessagesSummary,
+                    onClick = { onOpenSubScreen(SettingsSubScreen.CALLS_AND_MESSAGES) },
+                )
+                SettingsHubDivider()
+                SettingsHubRow(
+                    icon = Icons.Default.Directions,
+                    title = stringResource(R.string.settings_hub_nav_weather_title),
+                    subtitle = navWeatherSummary,
+                    onClick = { onOpenSubScreen(SettingsSubScreen.NAVIGATION_AND_WEATHER) },
+                )
+                SettingsHubDivider()
+                val safetySummary = if (!settings.safety.enabled) {
+                    stringResource(R.string.settings_hub_safety_off)
+                } else {
+                    val contact = settings.safety.emergencyContactName.ifBlank {
+                        settings.safety.emergencyContactPhone
+                    }
+                    if (contact.isBlank()) {
+                        stringResource(R.string.settings_hub_safety_no_contact)
+                    } else {
+                        stringResource(R.string.settings_hub_safety_on, contact)
+                    }
+                }
+                SettingsHubRow(
+                    icon = Icons.Default.HealthAndSafety,
+                    title = stringResource(R.string.settings_hub_safety_title),
+                    subtitle = safetySummary,
+                    onClick = { onOpenSubScreen(SettingsSubScreen.SAFETY) },
+                )
+                SettingsHubDivider()
+                val garageSummary = if (!settings.garage.enabled) {
+                    stringResource(R.string.settings_hub_garage_off)
+                } else {
+                    stringResource(R.string.settings_hub_garage_on, settings.garage.actions.size)
+                }
+                SettingsHubRow(
+                    icon = Icons.Default.Garage,
+                    title = stringResource(R.string.settings_hub_garage_title),
+                    subtitle = garageSummary,
+                    onClick = { onOpenSubScreen(SettingsSubScreen.GARAGE) },
+                )
+            }
+        }
+
+        item(key = "group_system") {
+            val aiSummary = when (state.aiModelState) {
+                com.opensab.domain.ai.AiModelState.NotInstalled ->
+                    stringResource(R.string.settings_hub_ai_no_model)
+                com.opensab.domain.ai.AiModelState.LowMemory,
+                com.opensab.domain.ai.AiModelState.UnsupportedDevice,
+                is com.opensab.domain.ai.AiModelState.Error ->
+                    stringResource(R.string.settings_ai_hub_unavailable)
+                else -> if (settings.ai.enabled) {
+                    stringResource(R.string.settings_hub_ai_on)
+                } else {
+                    stringResource(R.string.settings_hub_ai_off)
+                }
+            }
+            SettingsHubGroup(title = stringResource(R.string.settings_hub_group_system)) {
+                SettingsHubRow(
+                    icon = Icons.Default.AutoAwesome,
+                    title = stringResource(R.string.settings_hub_ai_title),
+                    subtitle = aiSummary,
+                    onClick = { onOpenSubScreen(SettingsSubScreen.LOCAL_AI) },
+                )
+                SettingsHubDivider()
+                SettingsHubRow(
+                    icon = Icons.Default.Tune,
+                    title = stringResource(R.string.settings_hub_advanced_title),
+                    subtitle = advancedSummary,
+                    onClick = { onOpenSubScreen(SettingsSubScreen.ADVANCED) },
+                )
+                SettingsHubDivider()
+                val versionTag = state.appVersionTag.ifBlank {
+                    "v${com.opensab.app.BuildConfig.VERSION_NAME}"
+                }
+                val updatesSummary = when (val update = state.appUpdateState) {
+                    AppUpdateState.Checking -> stringResource(R.string.settings_updates_checking)
+                    AppUpdateState.UpToDate -> stringResource(R.string.settings_updates_up_to_date, versionTag)
+                    is AppUpdateState.Available -> stringResource(
+                        R.string.settings_updates_available,
+                        update.release.version.tagName,
+                    )
+                    is AppUpdateState.Downloading -> stringResource(
+                        R.string.settings_updates_downloading,
+                        update.release.version.tagName,
+                    )
+                    is AppUpdateState.Verifying -> stringResource(
+                        R.string.settings_updates_verifying,
+                        update.release.version.tagName,
+                    )
+                    is AppUpdateState.ReadyToInstall -> stringResource(
+                        R.string.settings_updates_ready,
+                        update.release.version.tagName,
+                    )
+                    is AppUpdateState.Error -> stringResource(R.string.settings_updates_error, versionTag)
+                    AppUpdateState.Idle -> stringResource(R.string.settings_updates_current, versionTag)
+                }
+                SettingsHubRow(
+                    icon = Icons.Default.SystemUpdate,
+                    title = stringResource(R.string.settings_hub_updates_title),
+                    subtitle = updatesSummary,
+                    onClick = onOpenUpdates,
+                    showBadge = state.appUpdateState.hasActionableUpdate(),
+                )
+                SettingsHubDivider()
+                SettingsHubRow(
+                    icon = Icons.Default.Info,
+                    title = stringResource(R.string.settings_hub_about_title),
+                    subtitle = stringResource(R.string.settings_hub_about_desc, versionTag),
+                    onClick = onOpenCredits,
+                )
+            }
+        }
     }
 }
 

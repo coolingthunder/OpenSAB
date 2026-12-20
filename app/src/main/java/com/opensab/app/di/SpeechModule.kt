@@ -118,6 +118,6 @@ object SpeechModule {
         audioFocus = audioFocus,
         verbosity = { verbosityFlow.value },
         sessionScope = applicationScope,
-        inCall = { callManager.activeCall.value?.status == CallStatus.ACTIVE }
+        inCall = callManager.activeCall.map { it?.status == CallStatus.ACTIVE }
     )
 }

@@ -40,6 +40,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.opensab.app.ui.common.OpenSabShapes
+import com.opensab.app.ui.common.openSabBorder
 
 /**
  * The description says **what is lost**, in a form that stays true once the row is granted,
@@ -73,7 +75,8 @@ internal fun PermissionRowItem(
                     Modifier
                 }
             ),
-        shape = RoundedCornerShape(16.dp),
+        shape = OpenSabShapes.Card,
+        border = openSabBorder(),
         colors = CardDefaults.cardColors(containerColor = colors.container)
     ) {
         Row(
@@ -203,6 +206,7 @@ private fun PermissionId.icon(): ImageVector = when (this) {
     PermissionId.DRAW_OVERLAYS -> Icons.Default.Layers
     PermissionId.NOTIFICATIONS -> Icons.Default.Notifications
     PermissionId.LOCATION_WEATHER -> Icons.Default.LocationOn
+    PermissionId.LOCATION_RIDES -> Icons.Default.LocationOn
     PermissionId.LOCATION_SERVICES -> Icons.Default.MyLocation
     PermissionId.MICROPHONE -> Icons.Default.Mic
     PermissionId.CONTACTS -> Icons.Default.Contacts
