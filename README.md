@@ -1,115 +1,128 @@
-# OpenSAB
+<p align="center">
+  <img src="fastlane/metadata/android/en-US/images/icon.png" width="96" alt="OpenSAB" />
+</p>
 
-**A free, open-source Android app for the dashboard of Honda motorcycles with Bluetooth.** Music,
-calls, messages, Google Maps turns and the weather on your bike's screen, controlled from the
-handlebar switches. No account, no cloud, no ads.
+<h1 align="center">OpenSAB</h1>
 
-[![Latest release](https://img.shields.io/github/v/release/subenoeva/OpenSAB)](../../releases/latest)
-[![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
+<p align="center">
+  <strong>Free, open-source Android app for Honda motorcycles with Bluetooth.</strong><br />
+  Music, Google Maps turns, calls, messages, local ride logging, offline AI, crash alerts and garage webhooks — controlled from your handlebar.<br />
+  No account. No cloud. No ads.
+</p>
+
+<p align="center">
+  <a href="https://github.com/subenoeva/OpenSAB/releases/latest">
+    <img src="https://img.shields.io/github/v/release/subenoeva/OpenSAB?style=flat-square&color=38bdf8" alt="Latest release" />
+  </a>
+  <a href="https://github.com/subenoeva/OpenSAB/releases">
+    <img src="https://img.shields.io/github/downloads/subenoeva/OpenSAB/total?style=flat-square&color=34d399" alt="Downloads" />
+  </a>
+  <img src="https://img.shields.io/badge/Android-8.0%2B%20(arm64)-3ddc84?style=flat-square&logo=android&logoColor=white" alt="Android 8.0+ arm64" />
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/License-GPL--3.0--or--later-60a5fa?style=flat-square" alt="License: GPL-3.0-or-later" />
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/subenoeva/OpenSAB/releases/latest"><strong>Download APK</strong></a> ·
+  <a href="../../wiki/Installing">Setup Guide</a> ·
+  <a href="../../wiki/Compatible-Bikes">Compatible Bikes</a> ·
+  <a href="../../issues/new/choose">Report Your Bike</a>
+</p>
 
 ---
 
-## What you get on the dashboard
+## See it in action
 
-| | |
+https://github.com/user-attachments/assets/05c0f760-1647-4e0a-9d28-3db2125d65d1
+
+<sub>The cockpit section is a simulation of the 2024+ CB650R 5" TFT and left 4-way switch to show how handlebar controls respond; the phone clips are live screen recordings from the app.</sub>
+
+---
+
+## What you get on the dash
+
+Controlled from your left handlebar switch, with voice and sound cues through your helmet headset so you do not have to look down:
+
+| Feature | What it does |
 |---|---|
-| **Music** | What is playing, pause and skip, volume from the handlebar. Works with any player that shows media controls on Android (Spotify, YouTube Music, Tidal...). It can start your music when the bike connects |
-| **Calls** | Who is calling, answer or decline from the handlebar. Call a starred contact, or say a name |
-| **Messages** | WhatsApp, Telegram, Signal and SMS shown on the dash and read aloud through your helmet headset. Reply by voice or with a ready-made answer |
-| **Navigation** | The next Google Maps turn with its arrow and distance. Start a route by saying where you want to go |
-| **Weather** | Current conditions and the next few hours |
-| **Phone screen** | A live copy of what the dash is showing, on the phone |
+| **Music** | Shows the current track, play/pause, skip and handlebar volume for any Android media player (Spotify, Tidal, YouTube Music, podcasts...). Optional auto-start on connect and auto-pause on disconnect |
+| **Navigation** | Next **Google Maps** turn arrow and distance on the dash, plus voice destination search. *(The bike's cluster itself only displays turn prompts, not a full map)* |
+| **Calls** | Caller ID on the dash with answer and decline from the handlebar; call starred contacts or dial by voice |
+| **Messages** | WhatsApp, Telegram, Signal and SMS shown on the dash and read aloud in your helmet; reply by voice or with quick replies |
+| **Weather** | Current conditions and the next few hours from Open-Meteo |
+| **Garage & safety prompts** | One-press proximity prompt on the dash to trigger a garage door webhook, plus a cancellable SOS countdown if a crash is detected |
 
-The bike's screen cannot show a map: navigation is the next turn, not the route drawn on a map.
+## What you get on your phone
 
-**On the phone, a ride log.** While the bike is connected, every ride is recorded on the phone: the
-route on a street map, speed, altitude, stops and what happened on the way, with statistics and
-export to GPX. It stays on the phone unless you export it, and can be switched off in Settings.
-The limits of each feature are in the [wiki](../../wiki).
+- **Live cluster mirror** — see and operate what the motorcycle screen is showing right on your phone.
+- **Local ride log** — records every ride automatically while connected to the bike, with dark 3D terrain relief and satellite maps, elevation, curves, estimated max lean angle, per-kilometre splits, **3D route replay**, shareable route postcards, privacy zones (to hide home/work) and **GPX / GeoJSON / CSV** export. Everything stays on your phone unless you export it.
+- **Optional offline AI (OpenSAB Assist)** — a compact 0.5B model that runs 100% locally on supported `arm64` phones to summarize long incoming messages in your helmet, suggest contextual quick replies on the dash and write ride summaries. Unloads from RAM when the bike disconnects.
+- **Optional crash detection (eCall)** — watches your phone's accelerometer while riding, starts a cancellable SOS countdown on the dash after a heavy impact and sends an emergency SMS with your GPS location (includes a safe test mode that sends no SMS).
+- **Optional garage & webhooks** — proximity prompts on the dash to open your garage door or trigger Home Assistant / HTTPS webhooks, with tokens stored securely in Android Keystore.
+- **Built-in app updater** — checks official GitHub Releases inside the app (never while riding), verifies the downloaded APK against SHA-256 and launches the Android installer directly.
+
+<p align="center">
+  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.png" width="23%" alt="3D terrain ride map" />
+  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/2.png" width="23%" alt="Ride curves and lean angle" />
+  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/3.png" width="23%" alt="Offline local AI settings" />
+  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/4.png" width="23%" alt="Settings hub and built-in updater" />
+</p>
+
+---
 
 ## Will it work with my bike?
 
-It is ridden every day on a **2024 Honda CB650R** with the 5" colour TFT and a Google Pixel 7. Other
-Hondas with the same Bluetooth unit (the ones that work with Honda's app) should work, but nobody has
-confirmed it yet. When you pair a new bike the app asks whether its screen is colour TFT or
-segment LCD and adapts to it.
+OpenSAB is ridden daily on a **2024 Honda CB650R** (5" colour TFT) with a Google Pixel 7. Other Honda motorcycles with the same Bluetooth unit (CBR650R, CB750 Hornet, XL750 Transalp, NX500, Forza, X-ADV and others that work with Honda's app) should work too — when you pair a new bike, OpenSAB asks whether your dash is **colour TFT** or **segment LCD** and adapts to it.
 
-You need:
+**Requirements:**
+- **Android 8.0 or newer**, 64-bit (`arm64-v8a`), with Bluetooth. No iOS version.
+- **Google Maps** for turn-by-turn navigation (Waze and other navigation apps are not supported).
 
-- An **Android** phone, version 8.0 or newer, with Bluetooth. There is no iPhone version.
-- **Google Maps** for navigation. Waze and other apps are not supported.
+Tried it on your bike? A quick [compatibility report](../../issues/new/choose) helps a lot, even if it just works. See the [Compatible Bikes](../../wiki/Compatible-Bikes) list in the wiki.
 
-Tried it on your bike? A [compatibility report](../../issues/new/choose) helps a lot, even if it
-just works. The [list of reported bikes](../../wiki/Compatible-Bikes) is in the wiki.
+---
 
 ## Installing
 
-### Download from GitHub Releases
+> [!IMPORTANT]
+> **Coming from Honda's app?** Uninstall it and forget the bike in Android's Bluetooth settings before pairing with OpenSAB, or the bike will refuse to pair.
 
-1. Open [GitHub Releases](https://github.com/subenoeva/OpenSAB/releases/latest) on your phone and
-   download the latest signed `.apk` (each release also includes its SHA-256 checksum).
-2. Open the downloaded `.apk` to install OpenSAB. Android will ask you to allow installing apps
-   from your browser or file manager once.
+1. Open [GitHub Releases](https://github.com/subenoeva/OpenSAB/releases/latest) on your phone and download the latest signed `.apk` (each release includes its `.sha256` checksum).
+2. Tap the downloaded `.apk` to install OpenSAB (Android will ask you to allow installing apps from your browser or file manager once).
+3. Open the app, grant only the permissions you want and pair your bike. Step-by-step guides with screenshots: [Installing](../../wiki/Installing) and [Pairing Your Bike](../../wiki/Pairing-Your-Bike).
 
-### Automatic in-app updates
+Once installed, OpenSAB checks for new official releases automatically when you open the app (never while connected to the motorcycle) and installs verified updates directly from **Settings › App updates**.
 
-Once installed, OpenSAB checks GitHub Releases automatically when you open the app (never while
-connected to the motorcycle). When a new version is published, OpenSAB shows the release notes,
-downloads and verifies the APK with live progress, guides the one-time **Install unknown apps**
-permission if needed, and launches the Android package installer directly. You can also check
-manually or turn automatic checks off under **Settings › App updates**.
+---
 
-### Coming from Honda's app?
+## Privacy & your data
 
-Uninstall it and forget the bike in Android's Bluetooth settings before pairing with OpenSAB, or
-the bike will not pair.
+- **No account, no cloud, no analytics, no ads.** Google Play Services are not required.
+- **Strict minimal network access.** OpenSAB only talks to the internet for:
+  1. Weather forecasts from Open-Meteo for your approximate location (plus Android's geocoder for the town name).
+  2. Map tiles only when you open a ride map (OpenFreeMap streets, or IGN PNOA / EOX satellite if selected). Recording a ride downloads nothing.
+  3. Optional GitHub Releases update checks (never while riding; can be turned off in Settings).
+  4. Optional one-time download of the offline OpenSAB Assist AI model, if you enable it.
+  5. Optional garage webhooks you configure yourself.
+- **Your rides stay on your phone** unless you choose to export them.
+- **Only Bluetooth is required.** Every other permission unlocks one specific feature, and the app keeps working without the rest. See [Permissions](../../wiki/Permissions) for the exact breakdown.
 
-### Then
+---
 
-Open the app, grant the permissions you want and pair the bike. Step by step, with screenshots:
-[Installing](../../wiki/Installing) and [Pairing Your Bike](../../wiki/Pairing-Your-Bike).
+## Help & community
 
-## Your data
+- **Something not working?** Check [Troubleshooting](../../wiki/Troubleshooting) and the [FAQ](../../wiki/FAQ), or [open an issue](../../issues/new/choose).
+- **How do I navigate from the handlebar?** Read [Using The Cluster](../../wiki/Using-The-Cluster).
+- **Questions, ideas & feedback:** join [Discussions](../../discussions).
+- **Testing on another Honda?** A [compatibility report](../../issues/new/choose) helps even when everything works. If something fails, a session log from one connection helps fix it — [Contributing Traces](../../wiki/Contributing-Traces) explains how to export one cleanly.
 
-- No account, no server, no analytics, no ads. Google Play Services are not needed.
-- The app fetches only three things from the internet: the weather forecast, from Open-Meteo, for
-  your approximate location; the map, only when you open one (streets from OpenFreeMap, or
-  satellite imagery from IGN PNOA in Spain or EOX if you pick that layer); and optional app update
-  checks from GitHub Releases (never while riding, and can be switched off in Settings).
-  Recording a ride downloads nothing. The town name next to the weather comes from Android's own
-  geocoder, which on most phones asks Google. Your rides never leave the phone unless you export
-  them.
-- Only Bluetooth is required. Every other permission (notifications, contacts, SMS, phone,
-  microphone, approximate location for the weather, precise location for the ride log) unlocks one
-  feature, and the app works without the rest. The
-  [Permissions](../../wiki/Permissions) page says what each one is for.
+Developers will find the architecture, build instructions and full Bluetooth protocol documentation in the [wiki](../../wiki).
 
-## Help
+---
 
-- **Something not working?** Check [Troubleshooting](../../wiki/Troubleshooting) and the
-  [FAQ](../../wiki/FAQ), or [open an issue](../../issues/new/choose).
-- **How do I use it from the handlebar?** See [Using The Cluster](../../wiki/Using-The-Cluster).
-- **Questions and ideas:** [Discussions](../../discussions).
-- **Another Honda?** A report helps even when everything works. If something fails, a log from one
-  connection helps even more: [Contributing Traces](../../wiki/Contributing-Traces) explains how to
-  get one and remove personal data from it.
+## Legal & License
 
-Developers will find the architecture, the build instructions and the Bluetooth protocol, frame by
-frame, in the [wiki](../../wiki).
+OpenSAB is an independent project and is not affiliated with, endorsed by or supported by Honda Motor Co., Ltd. "Honda" and model names are trademarks of their owners and are used here only to describe compatibility. The protocol was documented for the sole purpose of interoperability and the app contains no third-party proprietary code. Use it at your own risk and never interact with your phone while riding.
 
-## Legal
-
-OpenSAB is an independent project and is not affiliated with, endorsed by or supported by Honda
-Motor Co., Ltd. "Honda" and model names are trademarks of their owners and are used here only to
-describe compatibility. The protocol was documented for the sole purpose of interoperability and the
-app contains no third-party code. Use it at your own risk and never interact with the phone while
-riding.
-
-## License
-
-Copyright (C) 2026 The OpenSAB contributors
-
-OpenSAB is free software: you can redistribute it and/or modify it under the terms of the
-[GNU General Public License](LICENSE) as published by the Free Software Foundation, either version 3
-of the License, or (at your option) any later version. It is distributed in the hope that it will be
-useful, but WITHOUT ANY WARRANTY; see the license for details.
+Copyright (C) 2026 The OpenSAB contributors — licensed under the [GNU General Public License v3.0 or later](LICENSE).
