@@ -91,11 +91,51 @@ class NotificationRouterTest {
         )
     }
 
+    /**
+     * Calimoto's guidance is an ongoing foreground-service notification with no category
+     * (2026-12-21 dump), so the reader accepts it on that flag.
+     */
     @Test
-    fun calimotoIsIgnored() {
+    fun aCalimotoForegroundNotificationRoutesToNavigation() {
+        assertEquals(
+            NotificationRoute.NAVIGATION,
+            NotificationRouter.route(
+                packageName = "com.calimoto.calimoto",
+                category = null,
+                template = null,
+                isForegroundService = true
+            )
+        )
+    }
+
+    /** The rest of what Calimoto posts (a reminder, a promo) must not take over the navigation page. */
+    @Test
+    fun otherCalimotoNotificationsAreIgnored() {
+        listOf(null, "navigation", "promo").forEach { category ->
+            assertEquals(
+                "$category",
+                NotificationRoute.IGNORE,
+                NotificationRouter.route(
+                    packageName = "com.calimoto.calimoto",
+                    category = category,
+                    template = null,
+                    isForegroundService = false
+                )
+            )
+        }
+    }
+
+    /** The foreground flag is Calimoto's rule, not Maps': Maps still needs its category. */
+    @Test
+    fun aMapsForegroundNotificationWithoutTheNavigationCategoryIsIgnored() {
         assertEquals(
             NotificationRoute.IGNORE,
-            NotificationRouter.route(packageName = "com.calimoto.calimoto", category = "navigation", template = null)
+            NotificationRouter.route(
+                packageName = "com.google.android.apps.maps",
+                category = null,
+                template = null,
+                isForegroundService = true
+            )
         )
     }
 

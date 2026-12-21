@@ -7,7 +7,7 @@ package com.opensab.domain.nav
  */
 object NavigationReaders {
 
-    val all: List<NavigationReader> = listOf(GoogleMapsReader)
+    val all: List<NavigationReader> = listOf(GoogleMapsReader, CalimotoReader)
 
     fun readerFor(packageName: String): NavigationReader? = all.firstOrNull { it.packageName == packageName }
 }

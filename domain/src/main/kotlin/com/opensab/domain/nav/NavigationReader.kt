@@ -7,6 +7,17 @@ package com.opensab.domain.nav
 interface NavigationReader {
     val packageName: String
 
+    /**
+     * Whether a notification of this app, with this [category] and foreground-service flag, is a
+     * candidate for guidance at all. The default is what Google Maps does: `category=navigation`.
+     * An app that sets no category overrides it.
+     */
+    fun accepts(category: String?, isForegroundService: Boolean): Boolean = category == CATEGORY_NAVIGATION
+
     /** `null` when the notification is not guidance (an empty title, say). */
     fun read(notification: NavigationNotification): NavInstruction?
+
+    companion object {
+        const val CATEGORY_NAVIGATION = "navigation"
+    }
 }

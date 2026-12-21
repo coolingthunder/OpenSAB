@@ -60,7 +60,12 @@ data class ListenedNotification<out I : Any, out A : Any>(
 ) {
 
     val route: NotificationRoute
-        get() = NotificationRouter.route(packageName = packageName, category = category, template = template)
+        get() = NotificationRouter.route(
+            packageName = packageName,
+            category = category,
+            template = template,
+            isForegroundService = isForegroundService
+        )
 
     fun toCallNotification(): CallNotification = CallNotification(
         key = key,

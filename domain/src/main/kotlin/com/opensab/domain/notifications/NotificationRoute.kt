@@ -11,7 +11,8 @@ enum class NotificationRoute { CALL, NAVIGATION, MESSAGE, IGNORE }
  * `OpenSabNotificationListenerService` (`:app`) extends a platform service, so nothing in it is
  * covered by the suite. Pulling the decision out here keeps the service down to translation and
  * lets the tests pin the ordering that matters: a notification is navigation only if it is
- * `category=navigation` and `NavigationReaders` has a reader for its package.
+ * accepted by the reader `NavigationReaders` has for its package (Maps: `category=navigation`;
+ * Calimoto sets no category, so its reader asks for the foreground-service flag instead).
  */
 object NotificationRouter {
 
@@ -22,9 +23,14 @@ object NotificationRouter {
      * `com.whatsapp` whatever the notification carries, so asking it first would send a call down
      * the messaging path and the rider would get a message from WhatsApp while the phone rang.
      */
-    fun route(packageName: String, category: String?, template: String?): NotificationRoute = when {
+    fun route(
+        packageName: String,
+        category: String?,
+        template: String?,
+        isForegroundService: Boolean = false
+    ): NotificationRoute = when {
         template == CALL_STYLE_TEMPLATE && category == CATEGORY_CALL -> NotificationRoute.CALL
-        category == CATEGORY_NAVIGATION && NavigationReaders.readerFor(packageName) != null ->
+        NavigationReaders.readerFor(packageName)?.accepts(category, isForegroundService) == true ->
             NotificationRoute.NAVIGATION
         MessagingPackages.isMessaging(packageName) -> NotificationRoute.MESSAGE
         else -> NotificationRoute.IGNORE
@@ -32,5 +38,4 @@ object NotificationRouter {
 
     private const val CALL_STYLE_TEMPLATE = "android.app.Notification\$CallStyle"
     private const val CATEGORY_CALL = "call"
-    private const val CATEGORY_NAVIGATION = "navigation"
 }
